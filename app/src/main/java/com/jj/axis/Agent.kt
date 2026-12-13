@@ -47,6 +47,9 @@ class Agent(private val svc: AxisAccessibilityService) {
 
     private val layer get() = svc.overlay.layer
     val history = ArrayList<String>()
+    /** true when the command was said in English (no Tagalog words) -> reply in English. */
+    private var en = false
+    private fun t(fil: String, eng: String) = if (en) eng else fil
     /** Replayable version of what was done, so a successful command can be learned. */
     private val learned = ArrayList<String>()
     private var learnable = true
@@ -128,11 +131,11 @@ Mga patakaran:
 
     private suspend fun features(cmd: String): String? {
         val c = cmd.trim().trimEnd('.', '!')
-        memAddRx.find(c)?.let { Store.remember(it.groupValues[1]); history.add("memory+"); return "Natandaan ko: ${it.groupValues[1]}" }
-        if (memClearRx.matches(c)) { Store.clearMemory(); history.add("memory clear"); return "Na-clear ko ang memory ko." }
+        memAddRx.find(c)?.let { Store.remember(it.groupValues[1]); history.add("memory+"); return t("Natandaan ko: ", "Got it, I'll remember: ") + it.groupValues[1] }
+        if (memClearRx.matches(c)) { Store.clearMemory(); history.add("memory clear"); return t("Na-clear ko ang memory ko.", "Memory cleared.") }
         if (memListRx.matches(c)) {
             val m = Store.memory()
-            if (m.isEmpty()) return "Wala pa akong natatandaan."
+            if (m.isEmpty()) return t("Wala pa akong natatandaan.", "My memory is empty.")
             svc.overlay.showAnswer("🧠 Memory ni Axis", m.take(30).joinToString("\n") { "• ${it.text}" })
             return "May ${m.size} akong natatandaan. " + m.take(3).joinToString(". ") { it.text }
         }
@@ -141,17 +144,17 @@ Mga patakaran:
             val hits = Store.search(Store.memory(), it.groupValues[1])
             return if (hits.isEmpty()) "Wala akong natatandaan tungkol diyan." else hits.joinToString(". ") { h -> h.text }
         }
-        noteAddRx.find(c)?.let { Store.addNote(it.groupValues[1]); history.add("note+"); return "Naisulat sa notes: ${it.groupValues[1]}" }
-        if (noteClearRx.matches(c)) { Store.clearNotes(); return "Na-clear ko ang lahat ng notes." }
+        noteAddRx.find(c)?.let { Store.addNote(it.groupValues[1]); history.add("note+"); return t("Naisulat sa notes: ", "Added to your notes: ") + it.groupValues[1] }
+        if (noteClearRx.matches(c)) { Store.clearNotes(); return t("Na-clear ko ang lahat ng notes.", "All notes cleared.") }
         if (noteReadRx.matches(c)) {
             val n = Store.notes()
-            if (n.isEmpty()) return "Wala kang notes."
+            if (n.isEmpty()) return t("Wala kang notes.", "You have no notes.")
             svc.overlay.showAnswer("📝 Notes", n.take(40).mapIndexed { i, e -> "${i + 1}. ${e.text}" }.joinToString("\n"))
             return "May ${n.size} kang notes. " + n.take(3).mapIndexed { i, e -> "${i + 1}: ${e.text}" }.joinToString(". ")
         }
         noteAskRx.find(c)?.let {
             val hits = Store.search(Store.notes(), it.groupValues[1])
-            if (hits.isEmpty()) return "Wala kang notes tungkol sa ${it.groupValues[1]}."
+            if (hits.isEmpty()) return t("Wala kang notes tungkol sa ", "No notes about ") + it.groupValues[1] + "."
             svc.overlay.showAnswer("📝 Notes: ${it.groupValues[1]}", hits.joinToString("\n") { h -> "• ${h.text}" })
             return "Oo, may ${hits.size}: " + hits.joinToString(". ") { h -> h.text }
         }
@@ -218,6 +221,7 @@ Mga patakaran:
 
     private suspend fun fastPath(rawCommand: String): String? {
         val command = normalize(rawCommand)
+        en = !Regex("(?i)\\b(ang|ng|mga|sa|ko|mo|na|ay|po|ba|nga|naman|yung|ung|buksan|isara|anong|ano|paki|tandaan|basahin|alas|ngayon|gisingin|i-?search|hanapin|kay|si|ni|lang|ako|ikaw)\\b").containsMatchIn(command)
         features(command)?.let { answer = it; return null }
         val parts = command.trim().split(splitRx).map { it.trim().trimEnd('.', '!', ',') }.filter { it.isNotEmpty() }
         if (parts.isEmpty()) return command
@@ -231,16 +235,16 @@ Mga patakaran:
             if (c != null) {
                 val label = Regex("(?i)(?:para sa|for|label)\\s+(.+)$").find(first)?.groupValues?.get(1)
                 if (svc.setAlarm(c.hour, c.minute, label)) {
-                    history.add("alarm ${TimeParse.format(c)}"); answer = "Naka-set ang alarm sa ${TimeParse.format(c)}."
+                    history.add("alarm ${TimeParse.format(c)}"); answer = t("Naka-set ang alarm sa ${TimeParse.format(c)}.", "Alarm set for ${TimeParse.format(c)}.")
                     return rest.ifBlank { null }
                 }
-            } else { answer = "Anong oras ang alarm? Hal. \"alarm 5:15 AM\"."; return null }
+            } else { answer = t("Anong oras ang alarm? Hal. \"alarm 5:15 AM\".", "What time? Say for example: \"set an alarm for 5:15 AM\"."); return null }
         }
-        if (Regex("(?i)(timer|i-?time mo)").containsMatchIn(first)) {
+        if (Regex("(?i)(timer|countdown|i-?time mo)").containsMatchIn(first)) {
             val secs = TimeParse.parseDuration(first)
             if (secs != null && svc.setTimer(secs, null)) {
                 val mins = secs / 60; val sec = secs % 60
-                history.add("timer $secs"); answer = "Naka-set ang timer: ${if (mins > 0) "$mins min " else ""}${if (sec > 0) "$sec sec" else ""}".trim()
+                history.add("timer $secs"); answer = t("Naka-set ang timer: ", "Timer set: ") + "${if (mins > 0) "$mins min " else ""}${if (sec > 0) "$sec sec" else ""}".trim()
                 return rest.ifBlank { null }
             }
         }
@@ -254,15 +258,15 @@ Mga patakaran:
         }
 
         // ---- instant answers (no internet needed) ----
-        if (Regex("(?i)(what time|anong oras|ano ang oras|time na|oras na|what's the time|whats the time)").containsMatchIn(first)) {
-            val t = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US).format(java.util.Date())
-            history.add("time"); answer = "Alas $t na."; return null
+        if (Regex("(?i)(what time|what's the time|whats the time|current time|time now|tell me the time|anong oras|ano ang oras|time na|oras na)").containsMatchIn(first)) {
+            val tm = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US).format(java.util.Date())
+            history.add("time"); answer = t("Alas $tm na.", "It's $tm."); return null
         }
-        if (Regex("(?i)(what('s| is)? the date|anong petsa|ano ang petsa|what day|anong araw)").containsMatchIn(first)) {
-            val t = java.text.SimpleDateFormat("EEEE, MMMM d", java.util.Locale.US).format(java.util.Date())
-            history.add("date"); answer = "Ngayon ay $t."; return null
+        if (Regex("(?i)(what('s| is)? (the|today's) date|date today|today's date|what day|which day|anong petsa|ano ang petsa|anong araw)").containsMatchIn(first)) {
+            val dt = java.text.SimpleDateFormat("EEEE, MMMM d", java.util.Locale.US).format(java.util.Date())
+            history.add("date"); answer = t("Ngayon ay $dt.", "Today is $dt."); return null
         }
-        if (Regex("(?i)(read|basahin|basa).*(notif)").containsMatchIn(first)) {
+        if (Regex("(?i)(read|check|any|basahin|basa).*(notif)").containsMatchIn(first)) {
             history.add("notif"); answer = svc.readNotifications(messagesOnly = false); return null
         }
         if (Regex("(?i)(read|basahin|basa).*(message|mensahe|chat|text)").containsMatchIn(first) &&
@@ -274,7 +278,7 @@ Mga patakaran:
         // home / back in many phrasings ("go back to my home screen", "balik sa home", "go to homepage")
         if (Regex("(?i)\\b(home ?screen|home ?page|homepage|homescreen|home)\\b").containsMatchIn(first) &&
             Regex("(?i)^(?:please |paki-?|pa-?)?(go|go back|back|balik|bumalik|pumunta|punta|return|take me|dalhin mo ako|uwi|umuwi|home|sa)\\b").containsMatchIn(lower)) {
-            svc.home(); history.add("home"); answer = "Nasa home screen na."; return rest.ifBlank { null }
+            svc.home(); history.add("home"); answer = t("Nasa home screen na.", "You're on the home screen."); return rest.ifBlank { null }
         }
         if (Regex("(?i)^(?:please |paki-?)?(go back|back|bumalik|balik|bumalik ka|previous|nakaraan)(?: (?:ka|na|nga|please|po))*$").matches(lower)) {
             svc.back(); history.add("back"); return rest.ifBlank { null }
@@ -289,12 +293,13 @@ Mga patakaran:
                     .replace(Regex("(?i)\\b(?:sa|on|in|using|gamit ang)\\s+(?:the\\s+)?(?:google chrome|chrome|google|browser|internet)\\b"), " ")
                     .replace(Regex("(?i)\\b(?:google chrome|chrome browser)\\b"), " ")
                     .replace(Regex("\\s+"), " ").trim()
+                    .replace(Regex("(?i)^(?:google|chrome|the web|the internet)\\s+"), "")
                     .replace(Regex("(?i)^(?:ang|yung|ung|for|the)\\s+"), "")
                     .trimEnd('.', '!', '?')
                 if (q.isNotBlank()) {
                     val chrome = AppRepo.apps.firstOrNull { it.pkg == "com.android.chrome" }?.pkg
                     svc.openUrl("https://www.google.com/search?q=" + java.net.URLEncoder.encode(q, "UTF-8"), chrome)
-                    history.add("google $q"); answer = "Hinanap sa Google: $q"
+                    history.add("google $q"); answer = t("Hinanap sa Google: $q", "Searched Google for: $q")
                     val consumed = if (parts.size > 1 && Regex("(?i)(chrome|google|browser)").containsMatchIn(first)) 2 else 1
                     return parts.drop(consumed).joinToString(" at ").ifBlank { null }
                 }
@@ -307,6 +312,7 @@ Mga patakaran:
         // "i-search sa YouTube ang X" / "search X on youtube"
         if (lower.contains("youtube") && ytRx.containsMatchIn(first.replace(Regex("(?i)sa youtube|on youtube|youtube"), " youtube").trim())) {
             val q = ytRx.find(first)?.groupValues?.get(1)?.replace(Regex("(?i)\\b(sa|on)? ?youtube\\b"), "")?.trim()
+                ?.replace(Regex("(?i)^(?:for|ang|yung|the)\\s+"), "")?.trim()
             if (!q.isNullOrBlank()) {
                 act("youtube_search", JSONObject().put("query", q), emptyList())
                 history.add("youtube_search $q -> tapos na")

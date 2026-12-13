@@ -113,6 +113,7 @@ class MainActivity : Activity(), GraphView.Listener {
         dock.addView(dockItem("🧠", "Memory") { openList("memory") })
         dock.addView(dockItem("⚡", "Routines") { openList("routines") })
         dock.addView(dockItem("📜", "Log") { openList("log") })
+        dock.addView(dockItem("❔", "Help") { openList("help") })
         bottom.addView(dock, LinearLayout.LayoutParams(-1, -2))
         root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 

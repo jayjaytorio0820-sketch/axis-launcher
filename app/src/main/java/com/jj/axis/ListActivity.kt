@@ -16,6 +16,19 @@ import java.util.Date
 import java.util.Locale
 
 /** One screen for Notes, Memory, Routines and the Activity log. */
+val OFFLINE_HELP = listOf(
+    "Apps" to listOf("Open YouTube", "Go to my Messenger", "Close this app", "Go back", "Go home"),
+    "Alarm & timer" to listOf("Set an alarm for 5:15 AM", "Wake me up at 6:30 PM", "Set a timer for 10 minutes"),
+    "Flashlight" to listOf("Turn on the flashlight", "Turn off the flashlight"),
+    "Time & date" to listOf("What time is it?", "What's today's date?", "What day is it?"),
+    "Notifications" to listOf("Read my notifications", "Read my messages"),
+    "Memory" to listOf("Remember that my car is parked at level 2", "What do you remember about my car?", "What's in your memory?", "Forget my car", "Clear your memory"),
+    "Notes" to listOf("Take a note: buy printer ink", "Read my notes", "Do I have notes about printer?", "Clear my notes"),
+    "Routines & teaching" to listOf("Run trading mode  (or just say the routine name)", "Record morning check  → do the steps → Stop recording"),
+    "Confirm" to listOf("Go send it", "Cancel"),
+    "Needs internet (no API)" to listOf("Search YouTube for ICT 2022", "Search Google for USDT to PHP")
+)
+
 class ListActivity : Activity() {
 
     private lateinit var list: LinearLayout
@@ -35,6 +48,7 @@ class ListActivity : Activity() {
             "memory" -> "🧠 Memory" to "Sabihin: \"update your memory: …\" o i-type dito"
             "routines" -> "⚡ Routines" to "Isang utos, maraming hakbang. O sabihin: \"turuan kita ng [pangalan]\""
             "log" -> "📜 Activity log" to "Lahat ng inutos mo at ang ginawa ni Axis"
+            "help" -> "❔ Offline commands" to "Work without internet or API. Hold ◉ and say them in English."
             else -> "📝 Notes" to "Sabihin: \"update your note: …\" o i-type dito"
         }
         col.addView(TextView(this).apply { text = title; setTextColor(Color.WHITE); textSize = 26f; typeface = Typeface.create("sans-serif-light", Typeface.NORMAL) })
@@ -57,7 +71,7 @@ class ListActivity : Activity() {
                 setTextColor(0xFF6F82A6.toInt()); textSize = 12f; setPadding(0, (6 * d).toInt(), 0, 0)
             })
         }
-        col.addView(chip("Clear all", 0xFFFF4D5E.toInt()) {
+        if (mode != "help") col.addView(chip("Clear all", 0xFFFF4D5E.toInt()) {
             AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("Burahin lahat?")
                 .setPositiveButton("Burahin") { _, _ ->
@@ -121,6 +135,7 @@ class ListActivity : Activity() {
                 }
                 list.addView(c)
             }
+            "help" -> OFFLINE_HELP.forEach { (title, lines) -> list.addView(card(title, lines.joinToString("\n") { "• $it" }, null)) }
             "routines" -> Store.routines().forEach { r ->
                 list.addView(card(
                     "⚡ ${r.name}",
