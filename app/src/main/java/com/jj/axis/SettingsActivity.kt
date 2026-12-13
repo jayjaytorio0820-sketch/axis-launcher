@@ -18,10 +18,13 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class SettingsActivity : Activity() {
 
     private lateinit var prefs: Prefs
+    private val scope = kotlinx.coroutines.MainScope()
     private lateinit var checklist: TextView
     private val d by lazy { resources.displayMetrics.density }
 
@@ -78,6 +81,23 @@ class SettingsActivity : Activity() {
         val key = field(prefs.apiKey, "Gemini API key", secret = true)
         val model = field(prefs.model, "Model (default: gemini-3.5-flash-lite)")
         col.addView(key); col.addView(model)
+        val testOut = note("")
+        col.addView(button("I-test ang Gemini") {
+            prefs.apiKey = key.text.toString()
+            prefs.model = model.text.toString()
+            testOut.text = "Sinusubukan…"
+            scope.launch {
+                testOut.text = try {
+                    val r = Gemini(prefs.apiKey, prefs.model) { m -> prefs.model = m }
+                        .askJson("Reply only JSON.", "Return {\"ok\":true,\"say\":\"Handa na si Axis\"}")
+                    model.setText(prefs.model)
+                    "✅ Gumagana (${prefs.model}): ${r.optString("say")}"
+                } catch (e: Exception) {
+                    "❌ ${e.message}"
+                }
+            }
+        })
+        col.addView(testOut)
 
         col.addView(header("3 · IKAW"))
         val name = field(prefs.userName, "Pangalan mo (hal. JJ)")
@@ -104,6 +124,11 @@ class SettingsActivity : Activity() {
         })
 
         setContentView(ScrollView(this).apply { setBackgroundColor(0xFF05070D.toInt()); addView(col) })
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
     }
 
     override fun onResume() {

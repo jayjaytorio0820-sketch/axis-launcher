@@ -11,7 +11,39 @@ import java.net.URL
 class GeminiException(msg: String) : Exception(msg)
 
 /** Minimal Gemini REST client (no extra libraries). Returns the model's JSON reply. */
-class Gemini(private val apiKey: String, private var model: String) {
+class Gemini(
+    private val apiKey: String,
+    private var model: String,
+    private val onModelChanged: (String) -> Unit = {}
+) {
+    private var discovered = false
+    private val queue = ArrayDeque<String>()
+
+    /** Ask Google which models this key can use right now (so retired names never break Axis). */
+    private fun discoverModels(): List<String> {
+        val c = URL("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200").openConnection() as HttpURLConnection
+        return try {
+            c.connectTimeout = 15000; c.readTimeout = 30000
+            c.setRequestProperty("x-goog-api-key", apiKey)
+            if (c.responseCode !in 200..299) return emptyList()
+            val arr = JSONObject(c.inputStream.bufferedReader().use { it.readText() }).optJSONArray("models") ?: return emptyList()
+            val names = ArrayList<String>()
+            for (i in 0 until arr.length()) {
+                val m = arr.getJSONObject(i)
+                val methods = m.optJSONArray("supportedGenerationMethods")?.toString() ?: ""
+                val name = m.optString("name").removePrefix("models/")
+                val bad = listOf("tts", "image", "live", "audio", "embed", "native", "veo", "imagen", "robotics", "computer")
+                if (methods.contains("generateContent") && name.contains("flash") && bad.none { name.contains(it) }) names.add(name)
+            }
+            // prefer stable (no "preview"/"exp"), lite first (higher free limits), newest version first
+            names.sortedWith(compareBy<String>({ it.contains("preview") || it.contains("exp") }, { !it.contains("lite") }).thenByDescending { it })
+        } catch (e: Exception) { emptyList() } finally { c.disconnect() }
+    }
+
+    private fun errMsg(text: String): String = try {
+        JSONObject(text).getJSONObject("error").optString("message").ifBlank { text }
+    } catch (e: Exception) { text }
+
 
     suspend fun askJson(system: String, user: String): JSONObject = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) throw GeminiException("Walang Gemini API key. Ilagay mo sa Axis Settings.")
@@ -28,7 +60,7 @@ class Gemini(private val apiKey: String, private var model: String) {
 
         var lastErr = ""
         val tried = mutableSetOf<String>()
-        repeat(6) { attempt ->
+        repeat(8) { attempt ->
             tried.add(model)
             val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
             val c = url.openConnection() as HttpURLConnection
@@ -44,11 +76,18 @@ class Gemini(private val apiKey: String, private var model: String) {
                 val text = (if (code in 200..299) c.inputStream else c.errorStream)
                     ?.bufferedReader()?.use { it.readText() } ?: ""
                 if (code in 200..299) {
+                    if (model !in tried.take(1)) onModelChanged(model)
                     return@withContext parse(text)
                 }
-                lastErr = "HTTP $code: ${text.take(300)}"
-                val next = Prefs.FALLBACK_MODELS.firstOrNull { it !in tried }
-                if ((code == 404 || (code == 400 && text.contains("model", true))) && next != null) {
+                lastErr = "HTTP $code ($model): ${errMsg(text).take(220)}"
+                val modelProblem = code == 404 || (code == 400 && text.contains("model", true))
+                if (modelProblem && !discovered) {
+                    discovered = true
+                    queue.addAll(discoverModels().filter { it !in tried })
+                    Prefs.FALLBACK_MODELS.filter { it !in tried && it !in queue }.forEach { queue.add(it) }
+                }
+                val next = if (modelProblem) queue.removeFirstOrNull() else null
+                if (modelProblem && next != null) {
                     model = next   // model retired or unknown -> try the next one
                 } else if (code == 429 || code >= 500) {
                     delay(4000L * (attempt + 1))
@@ -59,7 +98,7 @@ class Gemini(private val apiKey: String, private var model: String) {
                 c.disconnect()
             }
         }
-        throw GeminiException("Naabot ang limit ng Gemini (free tier). Subukan ulit maya-maya. $lastErr")
+        throw GeminiException("Hindi makakonekta kay Gemini. $lastErr")
     }
 
     private fun parse(raw: String): JSONObject {

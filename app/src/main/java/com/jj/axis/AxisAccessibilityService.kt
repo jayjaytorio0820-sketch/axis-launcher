@@ -86,7 +86,23 @@ class AxisAccessibilityService : AccessibilityService() {
 
     // ---------------- Voice ----------------
 
+    private var voiceAttempt = 0
+
+    /** Prefer Google's speech service (Honor may default to a different, weaker one). */
+    private fun pickRecognizer(): android.content.ComponentName? {
+        val svcs = packageManager.queryIntentServices(Intent(android.speech.RecognitionService.SERVICE_INTERFACE), 0)
+        val g = svcs.firstOrNull { it.serviceInfo.packageName == "com.google.android.googlequicksearchbox" }
+            ?: svcs.firstOrNull { it.serviceInfo.packageName.contains("google") }
+            ?: svcs.firstOrNull()
+        return g?.let { android.content.ComponentName(it.serviceInfo.packageName, it.serviceInfo.name) }
+    }
+
     fun startListening() {
+        voiceAttempt = 0
+        listenOnce()
+    }
+
+    private fun listenOnce() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             toast("Kailangan ng mic permission. Buksan ang Axis at payagan ang mic.")
             return
@@ -96,7 +112,10 @@ class AxisAccessibilityService : AccessibilityService() {
             return
         }
         recognizer?.destroy()
-        val r = SpeechRecognizer.createSpeechRecognizer(this)
+        // attempt 0: Google service + your language; 1: Google + en-US; 2: phone default service
+        val comp = if (voiceAttempt < 2) pickRecognizer() else null
+        val lang = if (voiceAttempt == 0) prefs.language else "en-US"
+        val r = if (comp != null) SpeechRecognizer.createSpeechRecognizer(this, comp) else SpeechRecognizer.createSpeechRecognizer(this)
         recognizer = r
         overlay.showLayer()
         overlay.layer.active = true
@@ -123,21 +142,32 @@ class AxisAccessibilityService : AccessibilityService() {
                 if (text.isNullOrBlank()) finishIdle("Wala akong narinig.") else runCommand(text)
             }
             override fun onError(error: Int) {
+                // 5 client, 11 server disconnected, 12/13 language not supported/unavailable
+                if (error in listOf(5, 11, 12, 13) && voiceAttempt < 2) {
+                    voiceAttempt++
+                    overlay.layer.status = "Nakikinig… (subok ${voiceAttempt + 1})"
+                    r.destroy()
+                    overlay.layer.postDelayed({ listenOnce() }, 250)
+                    return
+                }
                 listening = false
                 overlay.setBubbleListening(false, false)
                 val msg = when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Hindi kita narinig. Subukan ulit."
                     SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Walang internet para sa voice."
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Kailangan ng mic permission."
-                    else -> "Voice error ($error)."
+                    11, 5 -> "Naputol ang voice service. I-update ang Google app, o i-tap si AXIS para mag-type."
+                    12, 13 -> "Hindi suportado ang wika. Gawing en-US sa Settings."
+                    else -> "Voice error ($error). I-tap si AXIS para mag-type na lang."
                 }
                 finishIdle(msg)
             }
         })
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, prefs.language)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, prefs.language)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }

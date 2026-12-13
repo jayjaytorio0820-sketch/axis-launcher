@@ -54,7 +54,7 @@ Mga patakaran:
 
     suspend fun run(command: String): String {
         val prefs = svc.prefs
-        val gemini = Gemini(prefs.apiKey, prefs.model)
+        val gemini = Gemini(prefs.apiKey, prefs.model) { m -> prefs.model = m }
         val sys = system.replace("\$USER", prefs.userName)
         val apps = AppRepo.apps.joinToString(", ") { it.label }.take(2500)
         val (sw, sh) = svc.screenSize()
