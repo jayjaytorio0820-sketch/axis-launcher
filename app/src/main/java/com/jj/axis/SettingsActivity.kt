@@ -1,0 +1,123 @@
+package com.jj.axis
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import android.text.InputType
+import android.view.View
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
+
+class SettingsActivity : Activity() {
+
+    private lateinit var prefs: Prefs
+    private lateinit var checklist: TextView
+    private val d by lazy { resources.displayMetrics.density }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        prefs = Prefs(this)
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((20 * d).toInt(), (40 * d).toInt(), (20 * d).toInt(), (40 * d).toInt())
+            setBackgroundColor(0xFF05070D.toInt())
+        }
+        fun header(t: String) = TextView(this).apply {
+            text = t; setTextColor(0xFF5AB0FF.toInt()); textSize = 13f; typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, (22 * d).toInt(), 0, (6 * d).toInt())
+        }
+        fun note(t: String) = TextView(this).apply { text = t; setTextColor(0xFF9FB4D9.toInt()); textSize = 13f }
+        fun field(value: String, hintText: String, secret: Boolean = false) = EditText(this).apply {
+            setText(value); hint = hintText; setTextColor(Color.WHITE); setHintTextColor(0xFF55627A.toInt())
+            inputType = if (secret) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_CLASS_TEXT
+        }
+        fun button(t: String, onClick: () -> Unit) = Button(this).apply { text = t; isAllCaps = false; setOnClickListener { onClick() } }
+        fun switch(t: String, v: Boolean, on: (Boolean) -> Unit) = Switch(this).apply {
+            text = t; isChecked = v; setTextColor(Color.WHITE); textSize = 15f
+            setPadding(0, (8 * d).toInt(), 0, (8 * d).toInt())
+            setOnCheckedChangeListener { _, c -> on(c) }
+        }
+
+        col.addView(TextView(this).apply { text = "Axis Settings"; setTextColor(Color.WHITE); textSize = 26f; typeface = Typeface.DEFAULT_BOLD })
+        checklist = note("")
+        col.addView(checklist)
+
+        col.addView(header("1 · SETUP (isang beses lang)"))
+        col.addView(button("Payagan ang mic") {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 9)
+        })
+        col.addView(note("Kung naka-gray ang Axis Agent sa Accessibility: buksan muna ang App info → ⋮ (taas-kanan) → \"Allow restricted settings\"."))
+        col.addView(button("App info (Allow restricted settings)") {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        })
+        col.addView(button("I-on ang Axis Agent (Accessibility)") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        })
+        col.addView(button("Gawing default launcher ang Axis") {
+            try { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
+            catch (e: Exception) { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+        })
+        col.addView(button("Battery: huwag i-optimize ang Axis") {
+            try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+            catch (e: Exception) { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+        })
+
+        col.addView(header("2 · GEMINI"))
+        col.addView(note("Kumuha ng libreng API key sa aistudio.google.com → Get API key."))
+        val key = field(prefs.apiKey, "Gemini API key", secret = true)
+        val model = field(prefs.model, "Model (default: gemini-2.5-flash)")
+        col.addView(key); col.addView(model)
+
+        col.addView(header("3 · IKAW"))
+        val name = field(prefs.userName, "Pangalan mo (hal. JJ)")
+        col.addView(name)
+        val lang = field(prefs.language, "Voice language (fil-PH o en-US)")
+        col.addView(lang)
+
+        col.addView(header("4 · AGENT"))
+        col.addView(switch("Confirm muna bago mag-send/post", prefs.confirmSend) { prefs.confirmSend = it })
+        col.addView(switch("Sumagot gamit ang boses", prefs.speakReplies) { prefs.speakReplies = it })
+        col.addView(switch("Floating mic bubble sa ibang apps", prefs.showBubble) {
+            prefs.showBubble = it
+            AxisAccessibilityService.instance?.refreshBubble()
+        })
+
+        col.addView(View(this), LinearLayout.LayoutParams(1, (18 * d).toInt()))
+        col.addView(button("I-save") {
+            prefs.apiKey = key.text.toString()
+            prefs.model = model.text.toString()
+            prefs.userName = name.text.toString()
+            prefs.language = lang.text.toString().trim().ifEmpty { "fil-PH" }
+            Toast.makeText(this, "Na-save", Toast.LENGTH_SHORT).show()
+            refresh()
+        })
+
+        setContentView(ScrollView(this).apply { setBackgroundColor(0xFF05070D.toInt()); addView(col) })
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refresh()
+    }
+
+    private fun refresh() {
+        fun mark(ok: Boolean) = if (ok) "✅" else "⬜"
+        val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        checklist.text = """
+            ${mark(mic)} Mic
+            ${mark(AxisAccessibilityService.instance != null)} Axis Agent (Accessibility)
+            ${mark(prefs.apiKey.isNotBlank())} Gemini API key
+        """.trimIndent()
+    }
+}

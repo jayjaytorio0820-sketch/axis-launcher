@@ -1,0 +1,9 @@
+<resources>
+    <style name="AxisTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#05070D</item>
+        <item name="android:statusBarColor">#00000000</item>
+        <item name="android:navigationBarColor">#00000000</item>
+        <item name="android:windowTranslucentStatus">false</item>
+        <item name="android:colorAccent">#5AB0FF</item>
+    </style>
+</resources>
