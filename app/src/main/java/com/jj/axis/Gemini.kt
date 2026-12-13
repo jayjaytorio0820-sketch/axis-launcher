@@ -102,7 +102,7 @@ class Gemini(
     } catch (e: Exception) { text }
 
 
-    suspend fun askJson(system: String, user: String, maxTokens: Int = 400, imageJpeg: ByteArray? = null, audioWav: ByteArray? = null): JSONObject = withContext(Dispatchers.IO) {
+    suspend fun askJson(system: String, user: String, maxTokens: Int = 400, imageJpeg: ByteArray? = null, audioWav: ByteArray? = null, audioMime: String = "audio/wav"): JSONObject = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) throw GeminiException("Walang Gemini API key. Ilagay mo sa Axis Settings.")
         fun body() = JSONObject().apply {
             put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
@@ -112,7 +112,7 @@ class Gemini(
                         .put("mimeType", "image/jpeg")
                         .put("data", android.util.Base64.encodeToString(imageJpeg, android.util.Base64.NO_WRAP))))
                     if (audioWav != null) put(JSONObject().put("inlineData", JSONObject()
-                        .put("mimeType", "audio/wav")
+                        .put("mimeType", audioMime)
                         .put("data", android.util.Base64.encodeToString(audioWav, android.util.Base64.NO_WRAP))))
                     put(JSONObject().put("text", user))
                 })

@@ -1,82 +1,78 @@
 package com.jj.axis
 
-import android.annotation.SuppressLint
-import android.media.AudioFormat
-import android.media.AudioRecord
+import android.content.Context
 import android.media.MediaRecorder
-import java.io.ByteArrayOutputStream
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import kotlin.math.abs
-import kotlin.math.sqrt
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import java.io.File
 
 /**
- * Records your voice from the moment you press until you let go (nothing is lost at the start),
- * then hands back a small WAV for Gemini to understand.
+ * Records your voice from the moment you press until you let go, as small compressed AAC
+ * (~3 KB per second, about 10x smaller than WAV) so it uploads fast even on weak data.
  */
-class PttRecorder(private val onLevel: (Float) -> Unit) {
-    private val rate = 16000
-    private var rec: AudioRecord? = null
-    private var thread: Thread? = null
-    @Volatile private var running = false
-    private val pcm = ByteArrayOutputStream()
+class PttRecorder(private val ctx: Context, private val onLevel: (Float) -> Unit) {
+    private var rec: MediaRecorder? = null
+    private val file = File(ctx.cacheDir, "axis_ptt.aac")
+    private val handler = Handler(Looper.getMainLooper())
     @Volatile var peak = 0
         private set
     var startedAt = 0L
         private set
+    val mime = "audio/aac"
 
-    @SuppressLint("MissingPermission")
+    private val poll = object : Runnable {
+        override fun run() {
+            val r = rec ?: return
+            val amp = try { r.maxAmplitude } catch (e: Exception) { 0 }
+            if (amp > peak) peak = amp
+            onLevel((amp / 12000f).coerceIn(0f, 1f))
+            handler.postDelayed(this, 70)
+        }
+    }
+
     fun start(): Boolean {
-        val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        if (min <= 0) return false
-        val r = try {
-            AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, min * 4)
-        } catch (e: Exception) { return false }
-        if (r.state != AudioRecord.STATE_INITIALIZED) { r.release(); return false }
-        rec = r; pcm.reset(); peak = 0
-        running = true
-        startedAt = System.currentTimeMillis()
-        r.startRecording()
-        thread = Thread {
-            val buf = ShortArray(min / 2)
-            val bb = ByteBuffer.allocate(buf.size * 2).order(ByteOrder.LITTLE_ENDIAN)
-            while (running) {
-                val n = r.read(buf, 0, buf.size)
-                if (n <= 0) continue
-                bb.clear()
-                var sum = 0.0
-                for (i in 0 until n) {
-                    val v = buf[i].toInt()
-                    if (abs(v) > peak) peak = abs(v)
-                    sum += v * v.toDouble()
-                    bb.putShort(buf[i])
-                }
-                synchronized(pcm) { pcm.write(bb.array(), 0, n * 2) }
-                onLevel((sqrt(sum / n) / 3000.0).toFloat().coerceIn(0f, 1f))
-                if (pcm.size() > rate * 2 * 45) running = false   // 45 s max
-            }
-        }.also { it.start() }
-        return true
+        return try {
+            file.delete()
+            @Suppress("DEPRECATION")
+            val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(ctx) else MediaRecorder()
+            r.setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+            r.setOutputFormat(MediaRecorder.OutputFormat.AAC_ADTS)
+            r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            r.setAudioChannels(1)
+            r.setAudioSamplingRate(16000)
+            r.setAudioEncodingBitRate(24000)
+            r.setMaxDuration(45_000)
+            r.setOutputFile(file.absolutePath)
+            r.prepare()
+            r.start()
+            rec = r; peak = 0
+            startedAt = System.currentTimeMillis()
+            handler.postDelayed(poll, 70)
+            true
+        } catch (e: Exception) {
+            try { rec?.release() } catch (_: Exception) {}
+            rec = null
+            false
+        }
     }
 
-    /** Stops and returns WAV bytes (or null if nothing useful was recorded). */
+    /** Stops and returns the AAC bytes (or null if too short / nothing recorded). */
     fun stop(): ByteArray? {
-        running = false
-        try { thread?.join(400) } catch (_: Exception) {}
-        try { rec?.stop() } catch (_: Exception) {}
-        rec?.release(); rec = null
-        val data = synchronized(pcm) { pcm.toByteArray() }
-        if (data.size < rate * 2 * 3 / 10) return null    // shorter than 0.3 s
-        return wav(data)
+        handler.removeCallbacks(poll)
+        val r = rec ?: return null
+        rec = null
+        val longEnough = System.currentTimeMillis() - startedAt >= 350
+        try { r.stop() } catch (e: Exception) { r.release(); return null }
+        r.release()
+        if (!longEnough || !file.exists() || file.length() < 600) return null
+        return file.readBytes()
     }
 
-    fun cancel() { running = false; try { rec?.stop() } catch (_: Exception) {}; rec?.release(); rec = null }
-
-    private fun wav(pcmData: ByteArray): ByteArray {
-        val h = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
-        h.put("RIFF".toByteArray()); h.putInt(36 + pcmData.size); h.put("WAVE".toByteArray())
-        h.put("fmt ".toByteArray()); h.putInt(16); h.putShort(1); h.putShort(1); h.putInt(rate); h.putInt(rate * 2); h.putShort(2); h.putShort(16)
-        h.put("data".toByteArray()); h.putInt(pcmData.size)
-        return h.array() + pcmData
+    fun cancel() {
+        handler.removeCallbacks(poll)
+        try { rec?.stop() } catch (_: Exception) {}
+        try { rec?.release() } catch (_: Exception) {}
+        rec = null
     }
 }

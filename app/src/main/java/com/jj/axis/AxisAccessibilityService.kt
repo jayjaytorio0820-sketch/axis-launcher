@@ -280,6 +280,8 @@ class AxisAccessibilityService : AccessibilityService() {
     /** Hold = mic on. Nothing around you is heard unless you're holding. */
     private var recorder: PttRecorder? = null
     @Volatile var lastTranscribeMs = 0L
+    /** When Gemini voice was too slow (weak signal), use Google speech until this time. */
+    private var slowNetUntil = 0L
 
     fun startPtt() {
         if (isRunning) stopAgent("Itinigil ang naunang utos.")
@@ -289,9 +291,9 @@ class AxisAccessibilityService : AccessibilityService() {
         pttReleased = false
         Gemini.warmUp(prefs.apiKey)
         // Best path: record from the very first moment, Gemini understands it (Taglish-friendly)
-        if (prefs.geminiVoice && prefs.apiKey.isNotBlank() && isOnline() &&
+        if (prefs.geminiVoice && prefs.apiKey.isNotBlank() && isOnline() && System.currentTimeMillis() > slowNetUntil &&
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            val r = PttRecorder { lvl -> overlay.layer.post { overlay.layer.level = lvl } }
+            val r = PttRecorder(this) { lvl -> overlay.layer.level = lvl }
             if (r.start()) {
                 recorder = r
                 overlay.showLayer()
@@ -326,7 +328,7 @@ class AxisAccessibilityService : AccessibilityService() {
             val wav = r.stop()
             overlay.setBubbleListening(false, false)
             overlay.layer.level = 0f
-            if (wav == null || r.peak < 400) { finishIdle("Wala akong narinig. I-hold habang nagsasalita."); return }
+            if (wav == null || r.peak < 300) { finishIdle("Wala akong narinig. I-hold habang nagsasalita."); return }
             overlay.layer.status = "🧠 Iniintindi ang sinabi mo… (tap ◉ para itigil)"
             overlay.setBubbleListening(false, true)
             agentJob?.cancel()
@@ -334,13 +336,16 @@ class AxisAccessibilityService : AccessibilityService() {
                 val t0 = System.currentTimeMillis()
                 var err = ""
                 val text = try {
-                    kotlinx.coroutines.withTimeout(30000) { transcribe(wav) }
+                    kotlinx.coroutines.withTimeout(20000) { transcribe(wav) }
                 } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
-                    err = "Masyadong matagal (30s)"; ""
+                    err = "Mabagal ang internet (20s). Google speech muna ang gagamitin ko sa susunod na 10 minuto."
+                    slowNetUntil = System.currentTimeMillis() + 10 * 60_000; ""
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    err = e.message ?: e.javaClass.simpleName; ""
+                    err = e.message ?: e.javaClass.simpleName
+                    if (err.contains("internet", true)) slowNetUntil = System.currentTimeMillis() + 10 * 60_000
+                    ""
                 }
                 lastTranscribeMs = System.currentTimeMillis() - t0
                 if (text.isBlank()) {
@@ -373,7 +378,7 @@ class AxisAccessibilityService : AccessibilityService() {
                 "Use standard Tagalog spelling (e.g. 'yung', 'buksan', 'i-message', 'pakisend'). " +
                 "Spell app names and English words correctly (known apps and names: ${names.joinToString(", ")}). " +
                 "If nothing intelligible was said, return an empty string. Reply JSON: {\"text\":\"...\"}",
-            "Transcribe this.", maxTokens = 160, audioWav = wav
+            "Transcribe this.", maxTokens = 160, audioWav = wav, audioMime = "audio/aac"
         )
         return r.optString("text").trim()
     }
