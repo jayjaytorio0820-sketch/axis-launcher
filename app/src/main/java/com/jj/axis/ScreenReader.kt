@@ -19,7 +19,7 @@ data class UiElement(
 /** Turns the accessibility tree into a compact, numbered list the model can act on. */
 object ScreenReader {
 
-    fun read(root: AccessibilityNodeInfo?, screenW: Int, screenH: Int, limit: Int = 85): List<UiElement> {
+    fun read(root: AccessibilityNodeInfo?, screenW: Int, screenH: Int, limit: Int = 60): List<UiElement> {
         val out = ArrayList<UiElement>()
         if (root == null) return out
         val screen = Rect(0, 0, screenW, screenH)
@@ -44,7 +44,7 @@ object ScreenReader {
                     if (!n.isEnabled) add("disabled")
                     if (n.isFocused) add("focused")
                 }.joinToString(",")
-                out.add(UiElement(out.size, n, r, cls, label.take(70), clickable, editable, scrollable, rid, st))
+                out.add(UiElement(out.size, n, r, cls, label.take(50), clickable, editable, scrollable, rid, st))
             }
             for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
         }

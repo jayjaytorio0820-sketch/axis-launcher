@@ -71,7 +71,7 @@ o hanggang 4 na sunod-sunod na aksyon kung HINDI na kailangang makita ang bagong
 {"thought":"...","actions":[{"action":"type","id":5,"text":"hello"},{"action":"click","id":9}]}
 
 Mga action:
-- {"action":"open_app","app":"pangalan ng app"}
+- {"action":"open_app","app":"pangalan ng app"}   (pangalan lang na sinabi ng user; hahanapin ko ito)
 - {"action":"youtube_search","query":"..."}   (diretsong bubuksan ang YouTube search results)
 - {"action":"open_url","url":"https://..."}
 - {"action":"click","id":N}                   (i-click ang elemento [N])
@@ -262,8 +262,30 @@ Mga patakaran:
             if (!r.startsWith("Walang")) { history.add("msgs"); answer = r; return null }
             // nothing in notifications -> let the AI read the open chat on screen
         }
-        if (lower in listOf("back", "go back", "bumalik", "balik")) { svc.back(); history.add("back"); return rest.ifBlank { null } }
-        if (lower in listOf("home", "go home", "umuwi", "sa home")) { svc.home(); history.add("home"); return rest.ifBlank { null } }
+        // home / back in many phrasings ("go back to my home screen", "balik sa home", "go to homepage")
+        if (Regex("(?i)\\b(home ?screen|home ?page|homepage|homescreen|home)\\b").containsMatchIn(first) &&
+            Regex("(?i)^(?:please |paki-?|pa-?)?(go|go back|back|balik|bumalik|pumunta|punta|return|take me|dalhin mo ako|uwi|umuwi|home|sa)\\b").containsMatchIn(lower)) {
+            svc.home(); history.add("home"); answer = "Nasa home screen na."; return rest.ifBlank { null }
+        }
+        if (Regex("(?i)^(?:please |paki-?)?(go back|back|bumalik|balik|bumalik ka|previous|nakaraan)(?: (?:ka|na|nga|please|po))*$").matches(lower)) {
+            svc.back(); history.add("back"); return rest.ifBlank { null }
+        }
+        // "open Chrome and search for X", "i-google mo ang X", "search X on Google"
+        Regex("(?i)(?:i-?google(?: mo)?|google(?: mo)?|search(?: for)?|i-?search(?: mo)?|hanapin(?: mo)?)(?: ang| yung| for)?\\s+(.+?)(?:\\s+(?:sa|on|in)\\s+(?:google|chrome|browser))?$").find(
+            if (parts.size > 1 && Regex("(?i)(chrome|google|browser)").containsMatchIn(first)) parts[1] else first
+        )?.let { m ->
+            val wantsWeb = Regex("(?i)(chrome|google|browser|web)").containsMatchIn(command) && !lower.contains("youtube")
+            if (wantsWeb) {
+                val q = m.groupValues[1].replace(Regex("(?i)\\b(sa|on|in) (google|chrome|browser)\\b"), "").trim()
+                if (q.isNotBlank()) {
+                    val chrome = AppRepo.apps.firstOrNull { it.pkg == "com.android.chrome" }?.pkg
+                    svc.openUrl("https://www.google.com/search?q=" + java.net.URLEncoder.encode(q, "UTF-8"), chrome)
+                    history.add("google $q"); answer = "Hinanap sa Google: $q"
+                    val consumed = if (parts.size > 1 && Regex("(?i)(chrome|google|browser)").containsMatchIn(first)) 2 else 1
+                    return parts.drop(consumed).joinToString(" at ").ifBlank { null }
+                }
+            }
+        }
         if (closeRx.matches(first)) {
             layer.status = "Axis: isinasara ang app"
             svc.closeCurrentApp(); history.add("close_app -> isinara"); return rest.ifBlank { null }
@@ -384,7 +406,7 @@ Mga patakaran:
                 if (remaining != command) append("NATITIRANG GAGAWIN: ").append(remaining).append('\n')
                 append("SCREEN: ").append(sw).append('x').append(sh).append(", app ngayon: ").append(pkg).append('\n')
                 // app list only when it may be needed (saves tokens = faster)
-                if (step == 1 || history.lastOrNull()?.contains("hindi makita ang app") == true) {
+                if (history.lastOrNull()?.contains("hindi makita ang app") == true) {
                     append("MGA APP: ").append(apps).append('\n')
                 }
                 append("MGA NAGAWA NA:\n")
@@ -400,7 +422,15 @@ Mga patakaran:
             val shot = if (needVision) svc.screenshotMarked(els) else null
             usedAi = true
             val tStep = System.currentTimeMillis()
-            val reply: JSONObject = try { gemini.askJson(sys, prompt, imageJpeg = shot) } finally { scan.cancel() }
+            // live seconds counter, and a hint when the internet is the slow part
+            val ticker = svc.scope.launch {
+                while (true) {
+                    delay(1000)
+                    val s = (System.currentTimeMillis() - tStep) / 1000
+                    layer.status = "Planner: nag-iisip… ${s}s" + if (s >= 6) " (mahina ang internet?)" else ""
+                }
+            }
+            val reply: JSONObject = try { gemini.askJson(sys, prompt, imageJpeg = shot) } finally { scan.cancel(); ticker.cancel() }
             val secs = (System.currentTimeMillis() - tStep) / 100 / 10.0
             timings.add("hakbang $step: ${secs}s${if (shot != null) " +screenshot" else ""}")
             val sigBefore = ScreenReader.signature(pkg, els)
