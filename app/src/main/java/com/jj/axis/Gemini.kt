@@ -16,6 +16,15 @@ class Gemini(
     private var model: String,
     private val onModelChanged: (String) -> Unit = {}
 ) {
+    /** Cuts a connection that hangs (dead Wi-Fi/data socket) so Axis never waits forever. */
+    private fun <T> guarded(c: HttpURLConnection, ms: Long, block: () -> T): T {
+        val dog = java.util.Timer(true)
+        dog.schedule(object : java.util.TimerTask() { override fun run() { try { c.disconnect() } catch (_: Exception) {} } }, ms)
+        try { return block() }
+        catch (e: java.io.IOException) { throw GeminiException("Mabagal o naputol ang internet (${ms / 1000}s). Subukan ulit.") }
+        finally { dog.cancel() }
+    }
+
     private var discovered = false
     private var useThinkingLevel: Boolean
         get() = !noThinkingModels.contains(model)
@@ -56,9 +65,11 @@ class Gemini(
         val c = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent").openConnection() as HttpURLConnection
         c.requestMethod = "POST"; c.connectTimeout = 8000; c.readTimeout = 12000; c.doOutput = true
         c.setRequestProperty("Content-Type", "application/json"); c.setRequestProperty("x-goog-api-key", apiKey)
-        c.outputStream.use { it.write(body.toByteArray()) }
-        val code = c.responseCode
-        val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+        val (code, text) = guarded(c, 15000) {
+            c.outputStream.use { it.write(body.toByteArray()) }
+            val code0 = c.responseCode
+            code0 to ((if (code0 in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: "")
+        }
         if (code !in 200..299) throw GeminiException("HTTP $code: ${errMsg(text).take(200)}")
         val parts = JSONObject(text).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
             ?: throw GeminiException("Walang sagot.")
@@ -126,15 +137,27 @@ class Gemini(
             val c = url.openConnection() as HttpURLConnection
             try {
                 c.requestMethod = "POST"
-                c.connectTimeout = 15000
-                c.readTimeout = 45000
+                c.connectTimeout = 8000
+                c.readTimeout = 20000
                 c.doOutput = true
                 c.setRequestProperty("Content-Type", "application/json")
                 c.setRequestProperty("x-goog-api-key", apiKey)
-                c.outputStream.use { it.write(body().toByteArray()) }
-                val code = c.responseCode
-                val text = (if (code in 200..299) c.inputStream else c.errorStream)
-                    ?.bufferedReader()?.use { it.readText() } ?: ""
+                // after a network hiccup, don't reuse a possibly-dead pooled socket
+                if (attempt > 0) c.setRequestProperty("Connection", "close")
+                val payload = body().toByteArray()
+                val result: Pair<Int, String>? = try {
+                    guarded(c, 25000) {
+                        c.outputStream.use { it.write(payload) }
+                        val code0 = c.responseCode
+                        code0 to ((if (code0 in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: "")
+                    }
+                } catch (e: GeminiException) {
+                    lastErr = e.message ?: "network"
+                    if (attempt >= 1) throw e
+                    null                         // one fresh retry after a network failure
+                }
+                if (result == null) return@repeat
+                val (code, text) = result
                 if (code in 200..299) {
                     lastMs = System.currentTimeMillis() - t0
                     if (model !in tried.take(1)) onModelChanged(model)

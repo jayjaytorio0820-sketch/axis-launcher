@@ -327,13 +327,31 @@ class AxisAccessibilityService : AccessibilityService() {
             overlay.setBubbleListening(false, false)
             overlay.layer.level = 0f
             if (wav == null || r.peak < 400) { finishIdle("Wala akong narinig. I-hold habang nagsasalita."); return }
-            overlay.layer.status = "🧠 Iniintindi ang sinabi mo…"
-            scope.launch {
+            overlay.layer.status = "🧠 Iniintindi ang sinabi mo… (tap ◉ para itigil)"
+            overlay.setBubbleListening(false, true)
+            agentJob?.cancel()
+            agentJob = scope.launch {
                 val t0 = System.currentTimeMillis()
-                val text = try { transcribe(wav) } catch (e: Exception) { overlay.layer.caption = "❌ ${e.message}"; "" }
+                var err = ""
+                val text = try {
+                    kotlinx.coroutines.withTimeout(30000) { transcribe(wav) }
+                } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                    err = "Masyadong matagal (30s)"; ""
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    err = e.message ?: e.javaClass.simpleName; ""
+                }
                 lastTranscribeMs = System.currentTimeMillis() - t0
-                if (text.isBlank()) finishIdle("Hindi ko naintindihan. Subukan ulit, mas malapit sa mic.")
-                else runCommand(Vocab.fix(text))
+                if (text.isBlank()) {
+                    val msg = if (err.isNotBlank()) "Hindi ko naintindihan: $err" else "Hindi ko naintindihan. Subukan ulit, mas malapit sa mic."
+                    Store.addLog("(boses)", msg, listOf("pag-intindi ng boses: ${lastTranscribeMs / 100 / 10.0}s"))
+                    finishIdle(msg)
+                } else {
+                    val cmd = try { Vocab.fix(text) } catch (e: Throwable) { text }
+                    agentJob = null
+                    runCommand(cmd)
+                }
             }
             return
         }
@@ -344,7 +362,9 @@ class AxisAccessibilityService : AccessibilityService() {
     }
 
     /** Gemini listens to the recording and writes exactly what you said. */
-    private suspend fun transcribe(wav: ByteArray): String {
+    private suspend fun transcribe(wav: ByteArray): String = kotlinx.coroutines.withContext(Dispatchers.IO) { transcribeBlocking(wav) }
+
+    private suspend fun transcribeBlocking(wav: ByteArray): String {
         val names = (AppRepo.apps.map { it.label } + Store.routines().map { it.name } + Vocab.corrections().values).distinct().take(120)
         val r = Gemini(prefs.apiKey, prefs.model) { m -> prefs.model = m }.askJson(
             "You transcribe a short voice command spoken to a phone assistant named Axis by ${prefs.userName}, a Filipino. " +
