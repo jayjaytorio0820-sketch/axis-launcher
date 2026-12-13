@@ -34,9 +34,8 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("speakReplies", true)
         set(v) = sp.edit().putBoolean("speakReplies", v).apply()
 
-    var wakeWord: Boolean
-        get() = sp.getBoolean("wakeWord", false)
-        set(v) = sp.edit().putBoolean("wakeWord", v).apply()
+    /** "Hey Axis" was removed: push-to-talk only. */
+    val wakeWord: Boolean get() = false
 
     var showBubble: Boolean
         get() = sp.getBoolean("showBubble", true)

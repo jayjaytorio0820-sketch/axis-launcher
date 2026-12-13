@@ -52,7 +52,7 @@ class AxisAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         prefs = Prefs(this)
-        overlay = AgentOverlay(this) { onBubbleTap() }
+        overlay = AgentOverlay(this, { onBubbleTap() }, { startPtt() }, { endPtt() })
         if (AppRepo.apps.isEmpty()) AppRepo.load(this)
         if (prefs.showBubble) overlay.showBubble()
         tts = TextToSpeech(this) { st -> ttsReady = st == TextToSpeech.SUCCESS }
@@ -102,7 +102,36 @@ class AxisAccessibilityService : AccessibilityService() {
         when {
             isRunning -> stopAgent("Itinigil mo ang utos.")
             listening && purpose == Purpose.COMMAND -> recognizer?.stopListening()
-            else -> startListening()
+            else -> {
+                overlay.showLayer()
+                overlay.layer.caption = "I-hold ang ◉ habang nagsasalita, bitawan pag tapos na."
+                overlay.layer.status = "Axis"
+                overlay.hideLayerSoon()
+            }
+        }
+    }
+
+    // ---------------- Push-to-talk ----------------
+    private var ptt = false
+    private var lastPartial = ""
+    private var pttReleased = false
+
+    /** Hold = mic on. Nothing around you is heard unless you're holding. */
+    fun startPtt() {
+        if (isRunning) stopAgent("Itinigil ang naunang utos.")
+        ptt = true
+        pttReleased = false
+        startListening()
+        overlay.layer.status = "🎙 Nakikinig habang naka-hold…"
+    }
+
+    /** Release = mic off; whatever you said becomes the command. */
+    fun endPtt() {
+        if (!ptt) return
+        pttReleased = true
+        if (listening && purpose == Purpose.COMMAND) {
+            overlay.layer.status = "Pinoproseso…"
+            try { recognizer?.stopListening() } catch (_: Exception) {}
         }
     }
 
@@ -196,6 +225,7 @@ class AxisAccessibilityService : AccessibilityService() {
     }
 
     fun startListening() {
+        lastPartial = ""
         tts?.stop()
         stopRecognizer()
         purpose = Purpose.COMMAND
@@ -248,13 +278,14 @@ class AxisAccessibilityService : AccessibilityService() {
             override fun onEvent(eventType: Int, params: Bundle?) {}
             override fun onPartialResults(partialResults: Bundle?) {
                 val t = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                if (!t.isNullOrBlank() && p != Purpose.WAKE) overlay.layer.caption = t
+                if (!t.isNullOrBlank() && p != Purpose.WAKE) { overlay.layer.caption = t; lastPartial = t }
             }
             override fun onResults(results: Bundle?) {
                 listening = false
                 val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim() ?: ""
                 when (p) {
                     Purpose.COMMAND -> {
+                        ptt = false
                         overlay.setBubbleListening(false, false)
                         if (text.isBlank()) { finishIdle("Wala akong narinig."); resumeWake() }
                         else runCommand(wakeRx.replaceFirst(text, "").trim().ifBlank { text })
@@ -271,6 +302,17 @@ class AxisAccessibilityService : AccessibilityService() {
                     return
                 }
                 if (p == Purpose.CONFIRM) { handleConfirmSpeech(""); return }
+                // push-to-talk released mid-way: use what was heard so far
+                if (ptt && lastPartial.isNotBlank() && error in listOf(6, 7, 5, 11)) {
+                    ptt = false; val t = lastPartial; lastPartial = ""
+                    overlay.setBubbleListening(false, false); runCommand(t); return
+                }
+                if (ptt && pttReleased && error in listOf(6, 7)) {
+                    ptt = false; overlay.setBubbleListening(false, false)
+                    finishIdle("Wala akong narinig. I-hold habang nagsasalita."); return
+                }
+                // still holding but the service stopped on its own: keep listening
+                if (ptt && !pttReleased && error in listOf(6, 7)) { overlay.layer.postDelayed({ listenOnce() }, 80); return }
                 if (error in listOf(5, 11, 12, 13) && voiceAttempt < 2) {
                     voiceAttempt++
                     overlay.layer.status = "Nakikinig… (subok ${voiceAttempt + 1})"
@@ -299,7 +341,12 @@ class AxisAccessibilityService : AccessibilityService() {
             if (offline || p == Purpose.WAKE) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            if (p == Purpose.COMMAND) {
+            if (p == Purpose.COMMAND && ptt) {
+                // push-to-talk: keep listening until you let go
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 15000L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 15000L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 15000L)
+            } else if (p == Purpose.COMMAND) {
                 // give you time to finish your sentence before Axis jumps in
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)

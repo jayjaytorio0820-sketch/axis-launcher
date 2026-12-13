@@ -30,6 +30,7 @@ class GraphView(ctx: Context) : View(ctx) {
         fun onAppTap(app: AppEntry)
         fun onCenterTap()
         fun onCenterLongPress()
+        fun onCenterRelease()
     }
 
     var listener: Listener? = null
@@ -221,6 +222,7 @@ class GraphView(ctx: Context) : View(ctx) {
     // ---------------- Touch ----------------
 
     private var dragging = false
+    private var coreHeld = false
     private val scaleDet = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(detector: ScaleGestureDetector): Boolean {
             zoom = (zoom * detector.scaleFactor).coerceIn(0.7f, 2.6f); return true
@@ -229,7 +231,7 @@ class GraphView(ctx: Context) : View(ctx) {
     private val gest = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent) = true
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
-            if (e2.pointerCount > 1) return false
+            if (e2.pointerCount > 1 || coreHeld) return false
             rotY -= dx / (width * 0.5f)
             rotX = (rotX + dy / (height * 0.6f)).coerceIn(-1.2f, 1.2f)
             dragging = true
@@ -243,6 +245,8 @@ class GraphView(ctx: Context) : View(ctx) {
         override fun onLongPress(e: MotionEvent) {
             if (isCenter(e)) {
                 performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                coreHeld = true
+                pulse = 0.01f
                 listener?.onCenterLongPress()
             }
         }
@@ -267,7 +271,10 @@ class GraphView(ctx: Context) : View(ctx) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         scaleDet.onTouchEvent(event)
         gest.onTouchEvent(event)
-        if (event.actionMasked == MotionEvent.ACTION_UP) dragging = false
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            dragging = false
+            if (coreHeld) { coreHeld = false; pulse = 0f; listener?.onCenterRelease() }
+        }
         return true
     }
 }

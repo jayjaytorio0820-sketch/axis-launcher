@@ -202,7 +202,12 @@ class CursorLayer(ctx: Context) : View(ctx) {
 }
 
 /** Owns the overlay windows: cursor layer, floating mic bubble, confirm panel. */
-class AgentOverlay(private val ctx: Context, private val onBubbleTap: () -> Unit) {
+class AgentOverlay(
+    private val ctx: Context,
+    private val onBubbleTap: () -> Unit,
+    private val onHoldStart: () -> Unit = {},
+    private val onHoldEnd: () -> Unit = {}
+) {
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val d = ctx.resources.displayMetrics.density
     val layer = CursorLayer(ctx)
@@ -270,19 +275,40 @@ class AgentOverlay(private val ctx: Context, private val onBubbleTap: () -> Unit
         val dm = ctx.resources.displayMetrics
         p.x = dm.widthPixels - size - (8 * d).toInt()
         p.y = (dm.heightPixels * 0.45f).toInt()
-        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false
+        // HOLD = push-to-talk (mic on while pressed), quick TAP = stop/hint, DRAG quickly = move bubble
+        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false; var holding = false
+        val holdRunnable = Runnable {
+            if (!moved) {
+                holding = true
+                tv.animate().scaleX(1.25f).scaleY(1.25f).setDuration(120).start()
+                tv.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                onHoldStart()
+            }
+        }
         tv.setOnTouchListener { v, e ->
-            when (e.action) {
-                MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; startX = p.x; startY = p.y; moved = false }
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX; downY = e.rawY; startX = p.x; startY = p.y; moved = false; holding = false
+                    v.postDelayed(holdRunnable, 180)
+                }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downX; val dy = e.rawY - downY
-                    if (abs(dx) > 12 * d || abs(dy) > 12 * d) moved = true
-                    if (moved) {
+                    if (!holding && (abs(dx) > 12 * d || abs(dy) > 12 * d)) { moved = true; v.removeCallbacks(holdRunnable) }
+                    if (moved && !holding) {
                         p.x = (startX + dx).toInt(); p.y = (startY + dy).toInt()
                         try { wm.updateViewLayout(v, p) } catch (_: Exception) {}
                     }
                 }
-                MotionEvent.ACTION_UP -> if (!moved) onBubbleTap()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.removeCallbacks(holdRunnable)
+                    if (holding) {
+                        holding = false
+                        tv.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+                        onHoldEnd()
+                    } else if (!moved && e.actionMasked == MotionEvent.ACTION_UP) {
+                        onBubbleTap()
+                    }
+                }
             }
             true
         }

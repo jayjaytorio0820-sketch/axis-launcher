@@ -87,7 +87,7 @@ class MainActivity : Activity(), GraphView.Listener {
                 setColor(0x661A2540)
                 setStroke((1 * d).toInt(), 0x445AB0FF)
             }
-            text = if (Prefs(this@MainActivity).wakeWord) "Sabihin \"Hey Axis\" · o long-press ang core" else "Long-press ang core para mag-utos · Tap para mag-type"
+            text = "I-hold ang core habang nagsasalita · bitawan pag tapos · Tap para mag-type"
         }
         bottom.addView(setup)
         bottom.addView(View(this), LinearLayout.LayoutParams(1, (10 * d).toInt()))
@@ -162,9 +162,11 @@ class MainActivity : Activity(), GraphView.Listener {
 
     override fun onCenterLongPress() {
         val s = service() ?: return
-        graph.pulse = 0.01f
-        graph.postDelayed({ graph.pulse = 0f }, 6000)
-        s.startListening()
+        s.startPtt()          // hold the core = mic on
+    }
+
+    override fun onCenterRelease() {
+        AxisAccessibilityService.instance?.endPtt()   // let go = mic off, run the command
     }
 
     override fun onCenterTap() {
