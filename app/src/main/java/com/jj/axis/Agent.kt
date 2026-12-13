@@ -91,7 +91,7 @@ Mga patakaran:
 - Gamitin lang ang mga [id] na nasa listahan ngayon. Kapag magbabago ang screen (bubukas ng app/page), isang aksyon lang.
 - Kung may "⚠ WALANG NAGBAGO" sa nagawa na, HUWAG ulitin ang parehong aksyon; pumili ng ibang paraan.
 - Maikli lang ang "thought" (wala pang 8 salita) para mabilis.
-- Para buksan ang app, gamitin ang open_app (hindi kailangang hanapin ang icon).
+- Para buksan ang app, gamitin ang open_app (hindi kailangang hanapin ang icon). Kung pagbukas lang ng app ang buong utos, isabay na ang done: {"actions":[{"action":"open_app","app":"X"},{"action":"done","say":"Binuksan ko ang X."}]}
 - Para mag-message sa Messenger: buksan ang Messenger, i-click ang search, i-type ang pangalan, piliin ang tamang tao, i-type ang message sa message box, tapos i-click ang Send.
 - Kung "i-play" ang unang video, i-click ang unang resulta na video (hindi ad, hindi Shorts kung hindi hiniling).
 - Kung tanong ito na masasagot mula sa ALAALA MO o sa sarili mong kaalaman, sagutin agad ng done (walang kailangang gawin sa phone).
@@ -100,7 +100,7 @@ Mga patakaran:
 """.trimIndent()
 
     // ---------- FAST PATH: simple commands run instantly, no AI call ----------
-    private val openRx = Regex("^(?:axis,?\\s*)?(?:paki-?|pa-?)?(?:buksan|buksan mo|bukas|bukas mo|i-?open|open|bukas|launch|patakbuhin|open mo)(?: mo)?(?: nga| naman| lang| na)*(?: ang| yung| ung| yng| si| the| sa)?\\s+(.+?)(?:\\s+(?:nga|naman|lang|please|po))*$", RegexOption.IGNORE_CASE)
+    private val openRx = Regex("^(?:axis,?\\s*)?(?:paki-?|pa-?)?(?:buksan|buksan mo|bukas|bukas mo|i-?open|open|bukas|launch|start|patakbuhin|open mo|go to|go into|take me to|switch to|pumunta sa|punta sa|pumunta ka sa|lipat sa|lumipat sa)(?: mo)?(?: nga| naman| lang| na)*(?: ang| yung| ung| yng| si| the| sa)?\\s+(.+?)(?:\\s+(?:nga|naman|lang|please|po))*$", RegexOption.IGNORE_CASE)
     private val closeRx = Regex("^(?:axis,?\\s*)?(?:paki-?|pa-?)?(?:isara|isara mo|sara|sarado|i-?close|close|patayin ang app)(?: mo)?(?: nga| naman| lang| na)*(?: ang| yung| ung| the)?(?:\\s+.*)?$", RegexOption.IGNORE_CASE)
     private val ytRx = Regex("(?:i-?search|hanapin|pahanap|hanap|search|i-?look up)(?: mo)?(?: nga| naman| lang)*(?: ang| yung| ung| for)?\\s+(.+?)(?:\\s+(?:sa|on)\\s+youtube)?(?:\\s+(?:nga|naman|po))*$", RegexOption.IGNORE_CASE)
     private val splitRx = Regex("\\s+(?:at|tapos|then|and|pagkatapos|saka|tsaka|pagkatapos nun|tapos nun)\\s+|,\\s*", RegexOption.IGNORE_CASE)
@@ -208,9 +208,18 @@ Mga patakaran:
         return say
     }
 
-    private suspend fun fastPath(command: String): String? {
+    /** Cleans a spoken command: trailing dots, fillers ("now", "okay", "please", "hey Axis"), "the/my". */
+    private fun normalize(c: String): String {
+        var t = c.trim().trimEnd('.', '!', '?', ',').trim()
+        val filler = Regex("^(?:(?:hey |hi |ok |okay )?axis[,.]?|now[,.]?|okay[,.]?|ok[,.]?|so[,.]?|please|pls|sige[,.]?|ngayon[,.]?|can you|could you|pwede bang|puwede bang|pwede mo bang|paki)\\s+", RegexOption.IGNORE_CASE)
+        repeat(3) { t = t.replace(filler, "") }
+        return t.trim()
+    }
+
+    private suspend fun fastPath(rawCommand: String): String? {
+        val command = normalize(rawCommand)
         features(command)?.let { answer = it; return null }
-        val parts = command.trim().split(splitRx).map { it.trim() }.filter { it.isNotEmpty() }
+        val parts = command.trim().split(splitRx).map { it.trim().trimEnd('.', '!', ',') }.filter { it.isNotEmpty() }
         if (parts.isEmpty()) return command
         val first = parts[0]
         val rest = parts.drop(1).joinToString(" at ")
@@ -271,12 +280,17 @@ Mga patakaran:
             svc.back(); history.add("back"); return rest.ifBlank { null }
         }
         // "open Chrome and search for X", "i-google mo ang X", "search X on Google"
-        Regex("(?i)(?:i-?google(?: mo)?|google(?: mo)?|search(?: for)?|i-?search(?: mo)?|hanapin(?: mo)?)(?: ang| yung| for)?\\s+(.+?)(?:\\s+(?:sa|on|in)\\s+(?:google|chrome|browser))?$").find(
+        Regex("(?i)(?:i-?google(?: mo)?|^google(?! chrome)|search(?: for)?|i-?search(?: mo)?|hanapin(?: mo)?|look up)(?: ang| yung| for)?\\s+(.+?)$").find(
             if (parts.size > 1 && Regex("(?i)(chrome|google|browser)").containsMatchIn(first)) parts[1] else first
         )?.let { m ->
             val wantsWeb = Regex("(?i)(chrome|google|browser|web)").containsMatchIn(command) && !lower.contains("youtube")
             if (wantsWeb) {
-                val q = m.groupValues[1].replace(Regex("(?i)\\b(sa|on|in) (google|chrome|browser)\\b"), "").trim()
+                val q = m.groupValues[1]
+                    .replace(Regex("(?i)\\b(?:sa|on|in|using|gamit ang)\\s+(?:the\\s+)?(?:google chrome|chrome|google|browser|internet)\\b"), " ")
+                    .replace(Regex("(?i)\\b(?:google chrome|chrome browser)\\b"), " ")
+                    .replace(Regex("\\s+"), " ").trim()
+                    .replace(Regex("(?i)^(?:ang|yung|ung|for|the)\\s+"), "")
+                    .trimEnd('.', '!', '?')
                 if (q.isNotBlank()) {
                     val chrome = AppRepo.apps.firstOrNull { it.pkg == "com.android.chrome" }?.pkg
                     svc.openUrl("https://www.google.com/search?q=" + java.net.URLEncoder.encode(q, "UTF-8"), chrome)
@@ -300,12 +314,18 @@ Mga patakaran:
             }
         }
         openRx.find(first)?.let { m ->
-            val name = m.groupValues[1].replace(Regex("(?i)\\s+app$"), "").trim()
+            val name = m.groupValues[1]
+                .replace(Regex("(?i)^(?:the|my|ang|yung|ung|aking|ko|sa)\\s+"), "")
+                .replace(Regex("(?i)^(?:the|my|ang|yung|ung|aking)\\s+"), "")
+                .replace(Regex("(?i)\\s+(?:app|apps|application|applications|na app|ko|mo|please|po|nga)$"), "")
+                .replace(Regex("(?i)\\s+(?:app|application)$"), "")
+                .trim().trimEnd('.', '!')
             val n = name.lowercase()
             val app = AppRepo.find(name)?.takeIf { a ->
                 val l = a.label.lowercase()
                 // only when the whole phrase IS the app name (not "chat ni Con sa Messenger")
-                n == l || l.startsWith(n) || (n.startsWith(l) && n.length <= l.length + 4)
+                n == l || l.startsWith(n) || (n.startsWith(l) && n.length <= l.length + 4) ||
+                    (n.endsWith(l) && n.length <= l.length + 8)      // "google chrome" -> Chrome
             }
             if (app != null) {
                 // "buksan ang youtube at i-search X" -> open via search directly
