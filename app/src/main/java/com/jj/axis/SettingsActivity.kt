@@ -89,7 +89,7 @@ class SettingsActivity : Activity() {
                     val r = Gemini(prefs.apiKey, prefs.model) { m -> prefs.model = m }
                         .askJson("Reply only JSON.", "Return {\"ok\":true,\"say\":\"Handa na si Axis\"}")
                     model.setText(prefs.model)
-                    "✅ Gumagana (${prefs.model}): ${r.optString("say")}"
+                    "✅ Gumagana (${prefs.model}) · ${Gemini.lastMs} ms: ${r.optString("say")}"
                 } catch (e: Exception) {
                     "❌ ${e.message}"
                 }

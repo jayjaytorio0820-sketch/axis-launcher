@@ -279,6 +279,7 @@ class AxisAccessibilityService : AccessibilityService() {
 
     /** Hold = mic on. Nothing around you is heard unless you're holding. */
     private var recorder: PttRecorder? = null
+    @Volatile var lastTranscribeMs = 0L
 
     fun startPtt() {
         if (isRunning) stopAgent("Itinigil ang naunang utos.")
@@ -328,7 +329,9 @@ class AxisAccessibilityService : AccessibilityService() {
             if (wav == null || r.peak < 400) { finishIdle("Wala akong narinig. I-hold habang nagsasalita."); return }
             overlay.layer.status = "🧠 Iniintindi ang sinabi mo…"
             scope.launch {
+                val t0 = System.currentTimeMillis()
                 val text = try { transcribe(wav) } catch (e: Exception) { overlay.layer.caption = "❌ ${e.message}"; "" }
+                lastTranscribeMs = System.currentTimeMillis() - t0
                 if (text.isBlank()) finishIdle("Hindi ko naintindihan. Subukan ulit, mas malapit sa mic.")
                 else runCommand(Vocab.fix(text))
             }
@@ -682,6 +685,8 @@ class AxisAccessibilityService : AccessibilityService() {
         overlay.setBubbleListening(false, true)
         statusListener?.invoke("Ginagawa: $text")
         val wantsVoice = Agent.wantsSpokenAnswer(text)
+        val tStart = System.currentTimeMillis()
+        val heard = lastTranscribeMs; lastTranscribeMs = 0
         agentJob = scope.launch {
             val agent = Agent(this@AxisAccessibilityService)
             val result = try {
@@ -692,7 +697,13 @@ class AxisAccessibilityService : AccessibilityService() {
             } catch (e: Exception) {
                 "May error: ${e.message}"
             }
-            Store.addLog(text, result, agent.history)
+            val total = (System.currentTimeMillis() - tStart) / 100 / 10.0
+            val speed = buildList {
+                if (heard > 0) add("pag-intindi ng boses: ${heard / 100 / 10.0}s")
+                addAll(agent.timings)
+                add("kabuuan: ${total}s")
+            }
+            Store.addLog(text, "$result  ⏱${total}s", agent.history + listOf("— bilis —") + speed)
             finishIdle(result, speakIt = wantsVoice)
             overlay.layer.postDelayed({ resumeWake() }, if (wantsVoice) 400 else 300)
         }

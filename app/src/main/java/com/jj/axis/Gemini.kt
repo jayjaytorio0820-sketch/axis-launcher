@@ -17,7 +17,9 @@ class Gemini(
     private val onModelChanged: (String) -> Unit = {}
 ) {
     private var discovered = false
-    private var useThinkingLevel = true
+    private var useThinkingLevel: Boolean
+        get() = !noThinkingModels.contains(model)
+        set(v) { if (!v) noThinkingModels.add(model) }
     private val queue = ArrayDeque<String>()
 
     /** Ask Google which models this key can use right now (so retired names never break Axis). */
@@ -42,15 +44,17 @@ class Gemini(
     }
 
     /** Answer a question directly, with live Google Search (prices, news, facts). Plain text. */
-    suspend fun answerWithSearch(system: String, question: String): String = withContext(Dispatchers.IO) {
+    suspend fun answerWithSearch(system: String, question: String, search: Boolean = true): String = withContext(Dispatchers.IO) {
         val body = JSONObject().apply {
             put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
             put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", question)))))
-            put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
-            put("generationConfig", JSONObject().put("temperature", 0.3).put("maxOutputTokens", 500))
+            if (search) put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+            val gen = JSONObject().put("temperature", 0.3).put("maxOutputTokens", 350)
+            if (useThinkingLevel && Regex("gemini-[3-9]").containsMatchIn(model)) gen.put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal"))
+            put("generationConfig", gen)
         }.toString()
         val c = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent").openConnection() as HttpURLConnection
-        c.requestMethod = "POST"; c.connectTimeout = 15000; c.readTimeout = 45000; c.doOutput = true
+        c.requestMethod = "POST"; c.connectTimeout = 8000; c.readTimeout = 12000; c.doOutput = true
         c.setRequestProperty("Content-Type", "application/json"); c.setRequestProperty("x-goog-api-key", apiKey)
         c.outputStream.use { it.write(body.toByteArray()) }
         val code = c.responseCode
@@ -64,6 +68,10 @@ class Gemini(
     }
 
     companion object {
+        /** Models that rejected thinkingConfig — remembered so we never pay that extra round-trip again. */
+        val noThinkingModels: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+        /** Timing of the last call, for the speed readout. */
+        @Volatile var lastMs = 0L
         /** Opens the connection to Google early (while you're still talking) so the real call starts faster. */
         fun warmUp(apiKey: String) {
             if (apiKey.isBlank()) return
@@ -111,6 +119,7 @@ class Gemini(
 
         var lastErr = ""
         val tried = mutableSetOf<String>()
+        val t0 = System.currentTimeMillis()
         repeat(8) { attempt ->
             tried.add(model)
             val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
@@ -127,11 +136,12 @@ class Gemini(
                 val text = (if (code in 200..299) c.inputStream else c.errorStream)
                     ?.bufferedReader()?.use { it.readText() } ?: ""
                 if (code in 200..299) {
+                    lastMs = System.currentTimeMillis() - t0
                     if (model !in tried.take(1)) onModelChanged(model)
                     return@withContext parse(text)
                 }
                 lastErr = "HTTP $code ($model): ${errMsg(text).take(220)}"
-                if (code == 400 && useThinkingLevel && text.contains("think", true)) {
+                if (code == 400 && useThinkingLevel && (text.contains("think", true) || text.contains("Invalid JSON payload", true))) {
                     useThinkingLevel = false; return@repeat   // this model doesn't take thinkingLevel: retry without
                 }
                 val modelProblem = code == 404 || (code == 400 && text.contains("model", true))

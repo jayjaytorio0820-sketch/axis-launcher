@@ -39,7 +39,10 @@ class Agent(private val svc: AxisAccessibilityService) {
             RegexOption.IGNORE_CASE
         )
         /** A plain question ("magkano ang bitcoin ngayon?") — answer it directly, no need to drive apps. */
-        fun isPureQuestion(cmd: String) = askRx.containsMatchIn(cmd) && !phoneActionRx.containsMatchIn(cmd)
+        private val questionStartRx = Regex("^(ano|anong|ano'ng|sino|kailan|saan|bakit|paano|ilan|ilang|magkano|gaano|alin|pwede ba|puwede ba|may|meron|what|who|when|where|why|how|which|is|are|can|does|do|tell me|explain|ipaliwanag)\\b", RegexOption.IGNORE_CASE)
+        private val liveInfoRx = Regex("(?i)(ngayon|today|now|latest|current|price|presyo|magkano|balita|news|weather|panahon|ulan|score|resulta|result|exchange|palitan|stock|bitcoin|crypto|nasdaq|us100|gold|dollar|piso|peso)")
+        fun isPureQuestion(cmd: String) = (questionStartRx.containsMatchIn(cmd.trim()) || cmd.trim().endsWith("?")) && !phoneActionRx.containsMatchIn(cmd)
+        fun needsLiveInfo(cmd: String) = liveInfoRx.containsMatchIn(cmd)
     }
 
     private val layer get() = svc.overlay.layer
@@ -48,6 +51,7 @@ class Agent(private val svc: AxisAccessibilityService) {
     private val learned = ArrayList<String>()
     private var learnable = true
     private var usedAi = false
+    val timings = ArrayList<String>()
     private var answer: String? = null
 
 
@@ -337,7 +341,7 @@ Mga patakaran:
                         "Sagutin nang diretso, tama at maikli (1–4 pangungusap), sa parehong wika ng tanong (Tagalog/Taglish/English). " +
                         "Gamitin ang Google Search para sa presyo, balita, panahon at iba pang nagbabago. Walang markdown." +
                         (if (mem.isNotBlank()) "\nAlaala tungkol kay ${prefs.userName}:\n$mem" else ""),
-                    command
+                    command, search = needsLiveInfo(command)
                 )
             } catch (e: Exception) { "" }
             if (ans.isNotBlank()) {
@@ -391,10 +395,14 @@ Mga patakaran:
             // smart vision: only send a screenshot when it helps (unlabeled icons, or the last try didn't work)
             val unlabeled = els.count { (it.clickable || it.editable) && it.text.isBlank() && it.rid.isBlank() }
             val struggling = history.lastOrNull()?.let { it.contains("WALANG NAGBAGO") || it.contains("hindi") || it.contains("walang") } == true
-            val needVision = prefs.vision && (unlabeled >= 2 || struggling || Regex("(?i)(pula|blue|asul|kulay|icon|picture|larawan|nasa (taas|baba|kanan|kaliwa)|pangalawa|una|huli|first|second|last)").containsMatchIn(command))
+            val labeled = els.count { it.text.isNotBlank() || it.rid.isNotBlank() }
+            val needVision = prefs.vision && (struggling || (unlabeled >= 4 && unlabeled * 2 > labeled) || Regex("(?i)(pula|blue|asul|kulay|icon|picture|larawan|nasa (taas|baba|kanan|kaliwa)|pangalawa|una|huli|first|second|last)").containsMatchIn(command))
             val shot = if (needVision) svc.screenshotMarked(els) else null
             usedAi = true
+            val tStep = System.currentTimeMillis()
             val reply: JSONObject = try { gemini.askJson(sys, prompt, imageJpeg = shot) } finally { scan.cancel() }
+            val secs = (System.currentTimeMillis() - tStep) / 100 / 10.0
+            timings.add("hakbang $step: ${secs}s${if (shot != null) " +screenshot" else ""}")
             val sigBefore = ScreenReader.signature(pkg, els)
             layer.highlights = emptyList()
             layer.reader.bubble = null
