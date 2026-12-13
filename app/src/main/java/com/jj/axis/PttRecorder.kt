@@ -36,7 +36,8 @@ class PttRecorder(private val ctx: Context, private val onLevel: (Float) -> Unit
             file.delete()
             @Suppress("DEPRECATION")
             val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(ctx) else MediaRecorder()
-            r.setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+            // VOICE_COMMUNICATION turns on echo cancellation + noise suppression on most phones
+            r.setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
             r.setOutputFormat(MediaRecorder.OutputFormat.AAC_ADTS)
             r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
             r.setAudioChannels(1)

@@ -279,6 +279,24 @@ class AxisAccessibilityService : AccessibilityService() {
 
     /** Hold = mic on. Nothing around you is heard unless you're holding. */
     private var recorder: PttRecorder? = null
+
+    // ---- pause videos/music while you talk (audio focus), resume after ----
+    private var focusReq: android.media.AudioFocusRequest? = null
+    private fun pauseMedia() {
+        val am = getSystemService(android.media.AudioManager::class.java) ?: return
+        val req = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+            .setAudioAttributes(android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setOnAudioFocusChangeListener { }
+            .build()
+        try { am.requestAudioFocus(req); focusReq = req } catch (_: Exception) {}
+    }
+    private fun resumeMedia() {
+        val am = getSystemService(android.media.AudioManager::class.java) ?: return
+        focusReq?.let { try { am.abandonAudioFocusRequest(it) } catch (_: Exception) {} }
+        focusReq = null
+    }
     @Volatile var lastTranscribeMs = 0L
     /** When Gemini voice was too slow (weak signal), use Google speech until this time. */
     private var slowNetUntil = 0L
@@ -289,6 +307,7 @@ class AxisAccessibilityService : AccessibilityService() {
         overlay.dismissAnswer()
         ptt = true
         pttReleased = false
+        pauseMedia()
         Gemini.warmUp(prefs.apiKey)
         // Best path: record from the very first moment, Gemini understands it (Taglish-friendly)
         if (prefs.geminiVoice && prefs.apiKey.isNotBlank() && isOnline() && System.currentTimeMillis() > slowNetUntil && !Gemini.quotaOut() &&
@@ -322,6 +341,8 @@ class AxisAccessibilityService : AccessibilityService() {
     fun endPtt() {
         if (!ptt) return
         pttReleased = true
+        // give videos/music back their sound a moment after you let go
+        overlay.layer.postDelayed({ if (!listening) resumeMedia() }, 600)
         val r = recorder
         if (r != null) {
             recorder = null; ptt = false
@@ -376,6 +397,7 @@ class AxisAccessibilityService : AccessibilityService() {
                 "The speech may be Tagalog/Filipino, English, or Taglish (mixed), with Filipino accent and colloquial words " +
                 "(e.g. paki-, pa-, nga, naman, lang, yung, i-chat mo si, pa-play). Write exactly what was said, in the same words and language — do NOT translate. " +
                 "Use standard Tagalog spelling (e.g. 'yung', 'buksan', 'i-message', 'pakisend'). " +
+                "IGNORE background audio (videos, music, TV, other people far away): transcribe ONLY the main speaker talking close to the phone. " +
                 "Spell app names and English words correctly (known apps and names: ${names.joinToString(", ")}). " +
                 "If nothing intelligible was said, return an empty string. Reply JSON: {\"text\":\"...\"}",
             "Transcribe this.", maxTokens = 160, audioWav = wav, audioMime = "audio/aac"
@@ -532,6 +554,7 @@ class AxisAccessibilityService : AccessibilityService() {
             }
             override fun onResults(results: Bundle?) {
                 listening = false
+                if (p == Purpose.COMMAND) resumeMedia()
                 val guesses = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf()
                 val text = Vocab.fix(Vocab.best(guesses.filterNotNull())).trim()
                 when (p) {
@@ -547,6 +570,7 @@ class AxisAccessibilityService : AccessibilityService() {
             }
             override fun onError(error: Int) {
                 listening = false
+                if (p == Purpose.COMMAND && !(ptt && !pttReleased)) resumeMedia()
                 if (p == Purpose.WAKE) {
                     // silence/no-match is normal in the wake loop: just listen again
                     overlay.layer.postDelayed({ if (purpose == Purpose.WAKE) resumeWake() }, if (error in listOf(6, 7)) 150 else 1500)
