@@ -30,6 +30,16 @@ class Agent(private val svc: AxisAccessibilityService) {
         )
         /** Axis talks back only when you asked it to read or answer something. */
         fun wantsSpokenAnswer(cmd: String) = askRx.containsMatchIn(cmd)
+
+        private val phoneActionRx = Regex(
+            "\\b(buksan|bukas|open|i-?open|isara|close|i-?message|message|i-?chat|i-?text|text|send|i-?send|ipadala|i-?type|type|" +
+                "click|i-?click|pindutin|i-?play|play|patugtugin|scroll|i-?post|post|i-?search sa|search on|sa youtube|on youtube|" +
+                "tawagan|call|i-?call|alarm|timer|flashlight|screen|notification|notes?|memory|drawing|draw|camera|routine|" +
+                "i-?like|i-?follow|i-?share|i-?download|download|i-?install|settings|wifi|bluetooth|volume|brightness)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        /** A plain question ("magkano ang bitcoin ngayon?") — answer it directly, no need to drive apps. */
+        fun isPureQuestion(cmd: String) = askRx.containsMatchIn(cmd) && !phoneActionRx.containsMatchIn(cmd)
     }
 
     private val layer get() = svc.overlay.layer
@@ -315,6 +325,27 @@ Mga patakaran:
 
         // 1) Instant local handling for simple parts
         val remaining = fastPath(command) ?: return answer ?: "Tapos na."
+
+        // 2) Plain question? Answer straight away (with live Google Search) instead of opening the browser
+        if (history.isEmpty() && svc.isOnline() && isPureQuestion(command)) {
+            layer.status = "Planner: hinahanapan ka ng sagot…"
+            layer.planner.bubble = "nag-iisip…"
+            val mem = Store.memory().take(20).joinToString("\n") { "- " + it.text }
+            val ans = try {
+                gemini.answerWithSearch(
+                    "Ikaw si Axis, assistant ni ${prefs.userName} (Pilipinas, oras ngayon: ${java.text.SimpleDateFormat("MMM d yyyy h:mm a", java.util.Locale.US).format(java.util.Date())}). " +
+                        "Sagutin nang diretso, tama at maikli (1–4 pangungusap), sa parehong wika ng tanong (Tagalog/Taglish/English). " +
+                        "Gamitin ang Google Search para sa presyo, balita, panahon at iba pang nagbabago. Walang markdown." +
+                        (if (mem.isNotBlank()) "\nAlaala tungkol kay ${prefs.userName}:\n$mem" else ""),
+                    command
+                )
+            } catch (e: Exception) { "" }
+            if (ans.isNotBlank()) {
+                svc.overlay.showAnswer("💬 ${command.take(60)}", ans)
+                return ans
+            }
+            // if that failed, fall through to the normal agent
+        }
         val handledLocally = history.isNotEmpty()
         if (!svc.isOnline()) {
             if (!handledLocally && wantsSpokenAnswer(command)) {
@@ -327,7 +358,7 @@ Mga patakaran:
 
         for (step in 1..25) {
             // 2) Smart wait: continue as soon as the screen stops changing
-            svc.waitForIdle(minMs = if (step == 1 && !handledLocally) 40 else 150, quietMs = 220, maxMs = 1500)
+            svc.waitForIdle(minMs = if (step == 1 && !handledLocally) 40 else 120, quietMs = 180, maxMs = 900)
 
             val pkg = svc.currentPackage()
             if (isBlockedPkg(pkg) && pkg != svc.packageName) {

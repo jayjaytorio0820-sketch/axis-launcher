@@ -286,6 +286,7 @@ class AxisAccessibilityService : AccessibilityService() {
         overlay.dismissAnswer()
         ptt = true
         pttReleased = false
+        Gemini.warmUp(prefs.apiKey)
         // Best path: record from the very first moment, Gemini understands it (Taglish-friendly)
         if (prefs.geminiVoice && prefs.apiKey.isNotBlank() && isOnline() &&
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
@@ -349,7 +350,7 @@ class AxisAccessibilityService : AccessibilityService() {
                 "Use standard Tagalog spelling (e.g. 'yung', 'buksan', 'i-message', 'pakisend'). " +
                 "Spell app names and English words correctly (known apps and names: ${names.joinToString(", ")}). " +
                 "If nothing intelligible was said, return an empty string. Reply JSON: {\"text\":\"...\"}",
-            "Transcribe this.", maxTokens = 300, audioWav = wav
+            "Transcribe this.", maxTokens = 160, audioWav = wav
         )
         return r.optString("text").trim()
     }
@@ -798,7 +799,7 @@ class AxisAccessibilityService : AccessibilityService() {
         node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         var ok = false
-        val step = if (text.length > 60) 6 else 2
+        val step = maxOf(2, (text.length + 7) / 8)   // ~8 visible updates, whatever the length
         var i = step
         while (true) {
             val part = text.take(i.coerceAtMost(text.length))
@@ -808,7 +809,7 @@ class AxisAccessibilityService : AccessibilityService() {
             ok = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
             if (!ok || part.length >= text.length) break
             overlay.layer.clicker.bubble = "⌨ $part"
-            delay(45)
+            delay(28)
             i += step
         }
         return ok

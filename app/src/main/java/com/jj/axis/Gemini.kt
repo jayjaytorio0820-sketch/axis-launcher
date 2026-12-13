@@ -41,6 +41,43 @@ class Gemini(
         } catch (e: Exception) { emptyList() } finally { c.disconnect() }
     }
 
+    /** Answer a question directly, with live Google Search (prices, news, facts). Plain text. */
+    suspend fun answerWithSearch(system: String, question: String): String = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
+            put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", question)))))
+            put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+            put("generationConfig", JSONObject().put("temperature", 0.3).put("maxOutputTokens", 500))
+        }.toString()
+        val c = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent").openConnection() as HttpURLConnection
+        c.requestMethod = "POST"; c.connectTimeout = 15000; c.readTimeout = 45000; c.doOutput = true
+        c.setRequestProperty("Content-Type", "application/json"); c.setRequestProperty("x-goog-api-key", apiKey)
+        c.outputStream.use { it.write(body.toByteArray()) }
+        val code = c.responseCode
+        val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+        if (code !in 200..299) throw GeminiException("HTTP $code: ${errMsg(text).take(200)}")
+        val parts = JSONObject(text).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+            ?: throw GeminiException("Walang sagot.")
+        val sb = StringBuilder()
+        for (i in 0 until parts.length()) sb.append(parts.getJSONObject(i).optString("text"))
+        sb.toString().trim()
+    }
+
+    companion object {
+        /** Opens the connection to Google early (while you're still talking) so the real call starts faster. */
+        fun warmUp(apiKey: String) {
+            if (apiKey.isBlank()) return
+            Thread {
+                try {
+                    val c = URL("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1").openConnection() as HttpURLConnection
+                    c.connectTimeout = 8000; c.readTimeout = 8000
+                    c.setRequestProperty("x-goog-api-key", apiKey)
+                    c.inputStream.use { it.readBytes() }
+                } catch (_: Exception) {}
+            }.start()
+        }
+    }
+
     private fun errMsg(text: String): String = try {
         JSONObject(text).getJSONObject("error").optString("message").ifBlank { text }
     } catch (e: Exception) { text }
