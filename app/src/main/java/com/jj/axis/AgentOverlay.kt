@@ -61,8 +61,8 @@ class CursorLayer(ctx: Context) : View(ctx) {
     private val hl = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * d }
     private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3f * d }
     private val capBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xD90A0F1C.toInt() }
-    private val capText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 14f * d }
-    private val capStatus = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF5AB0FF.toInt(); textSize = 12f * d; typeface = Typeface.DEFAULT_BOLD }
+    private val capText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 12f * d }
+    private val capStatus = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF5AB0FF.toInt(); textSize = 10f * d; typeface = Typeface.DEFAULT_BOLD }
     private val bubbleText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 11f * d }
     private val bubbleBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6101624.toInt() }
     private var t = 0f
@@ -88,7 +88,7 @@ class CursorLayer(ctx: Context) : View(ctx) {
         if (planner.visible && planner.bubble != null) {
             // planner hovers in a small orbit while thinking
             planner.tx = width * 0.5f + cos(t * 2f) * 40f * d
-            planner.ty = height * 0.2f + sin(t * 3f) * 20f * d
+            planner.ty = height * 0.22f + sin(t * 3f) * 20f * d
         }
         invalidate()
         if (!active && cursors.none { it.visible } && caption.isEmpty()) stop()
@@ -179,27 +179,36 @@ class CursorLayer(ctx: Context) : View(ctx) {
     }
 
     private fun drawCaption(canvas: Canvas) {
-        val h = 64 * d
-        val top = height - h - 56 * d
-        val r = RectF(12 * d, top, width - 12 * d, top + h)
-        canvas.drawRoundRect(r, 22 * d, 22 * d, capBg)
+        // compact subtitle bar at the TOP (just under the status bar)
+        val h = 40 * d
+        val top = 34 * d
+        val r = RectF(16 * d, top, width - 16 * d, top + h)
+        canvas.drawRoundRect(r, 20 * d, 20 * d, capBg)
         capBorder.shader = android.graphics.LinearGradient(r.left, r.top, r.right, r.bottom,
             intArrayOf(0xAA5AB0FF.toInt(), 0x33FFFFFF, 0xAAF5C542.toInt()), null, android.graphics.Shader.TileMode.CLAMP)
-        canvas.drawRoundRect(r, 22 * d, 22 * d, capBorder)
+        canvas.drawRoundRect(r, 20 * d, 20 * d, capBorder)
         // little waveform while active
         if (active) {
             for (i in 0 until 5) {
-                val live = if (level > 0.01f) level * (0.6f + 0.4f * abs(sin(t * 9f + i * 1.3f))) * 22 else abs(sin(t * 6f + i)) * 14
-                val amp = (live + 4) * d
-                val x = r.left + 18 * d + i * 6 * d
-                capStatus.strokeWidth = 3 * d
+                val live = if (level > 0.01f) level * (0.6f + 0.4f * abs(sin(t * 9f + i * 1.3f))) * 16 else abs(sin(t * 6f + i)) * 9
+                val amp = (live + 3) * d
+                val x = r.left + 14 * d + i * 4.5f * d
+                capStatus.strokeWidth = 2.2f * d
                 canvas.drawLine(x, r.centerY() - amp / 2, x, r.centerY() + amp / 2, capStatus)
             }
         }
-        val textLeft = r.left + 56 * d
-        canvas.drawText(status, textLeft, r.top + 24 * d, capStatus)
-        val cap = if (caption.length > 46) "…" + caption.takeLast(45) else caption
-        canvas.drawText(cap, textLeft, r.top + 46 * d, capText)
+        val textLeft = r.left + (if (active) 42 else 16) * d
+        val maxW = r.right - textLeft - 12 * d
+        canvas.drawText(fit(status, capStatus, maxW, false), textLeft, r.top + 16 * d, capStatus)
+        canvas.drawText(fit(caption, capText, maxW, true), textLeft, r.top + 32 * d, capText)
+    }
+
+    /** Shorten text to fit the bar (keep the end for captions, the start for status). */
+    private fun fit(s: String, p: Paint, maxW: Float, keepEnd: Boolean): String {
+        if (p.measureText(s) <= maxW) return s
+        var t = s
+        while (t.length > 1 && p.measureText("…$t") > maxW) t = if (keepEnd) t.drop(1) else t.dropLast(1)
+        return if (keepEnd) "…$t" else "$t…"
     }
 }
 
@@ -365,7 +374,7 @@ class AgentOverlay(
         yes.setOnClickListener { dismissConfirm(); onResult(true) }
         val p = overlayParams(true, WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
         p.gravity = Gravity.TOP
-        p.y = (90 * d).toInt()
+        p.y = (84 * d).toInt()
         p.horizontalMargin = 0.03f
         try { wm.addView(panel, p); confirmView = panel } catch (_: Exception) { onResult(false) }
     }
@@ -391,7 +400,7 @@ class AgentOverlay(
         card.addView(Button(ctx).apply { text = "Isara"; setOnClickListener { dismissAnswer() } }, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END })
         val p = overlayParams(true, WindowManager.LayoutParams.MATCH_PARENT, (ctx.resources.displayMetrics.heightPixels * 0.5f).toInt())
         p.gravity = Gravity.TOP
-        p.y = (70 * d).toInt()
+        p.y = (84 * d).toInt()
         p.horizontalMargin = 0.03f
         try { wm.addView(card, p); answerView = card } catch (_: Exception) {}
         card.postDelayed({ if (answerView === card) dismissAnswer() }, 45_000)
