@@ -9,8 +9,8 @@ android {
         applicationId = "com.jj.axis"
         minSdk = 26
         targetSdk = 34
-        versionCode = 19
-        versionName = "0.5.8"
+        versionCode = 20
+        versionName = "0.5.9"
     }
     buildTypes {
         release { isMinifyEnabled = false }

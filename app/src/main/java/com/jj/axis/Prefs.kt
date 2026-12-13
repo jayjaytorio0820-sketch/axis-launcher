@@ -19,7 +19,7 @@ class Prefs(ctx: Context) {
 
     companion object {
         const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
-        val FALLBACK_MODELS = listOf("gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash-lite")
+        val FALLBACK_MODELS = listOf("gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-3.5-flash")
     }
 
     var userName: String

@@ -83,6 +83,10 @@ class Gemini(
         val noThinkingModels: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
         /** Timing of the last call, for the speed readout. */
         @Volatile var lastMs = 0L
+        /** Short diagnostic of the last call: model, HTTP codes, time. */
+        @Volatile var lastInfo = ""
+        /** Models that just hit the free-tier limit, and until when to avoid them. */
+        val coolDown = java.util.concurrent.ConcurrentHashMap<String, Long>()
         /** Opens the connection to Google early (while you're still talking) so the real call starts faster. */
         fun warmUp(apiKey: String) {
             if (apiKey.isBlank()) return
@@ -131,6 +135,11 @@ class Gemini(
         var lastErr = ""
         val tried = mutableSetOf<String>()
         val t0 = System.currentTimeMillis()
+        val codes = ArrayList<String>()
+        // skip a model that is cooling down after a rate-limit, if we have another
+        coolDown[model]?.let { until ->
+            if (System.currentTimeMillis() < until) Prefs.FALLBACK_MODELS.firstOrNull { (coolDown[it] ?: 0) < System.currentTimeMillis() && it != model }?.let { model = it }
+        }
         repeat(8) { attempt ->
             tried.add(model)
             val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
@@ -156,10 +165,12 @@ class Gemini(
                     if (attempt >= 1) throw e
                     null                         // one fresh retry after a network failure
                 }
-                if (result == null) return@repeat
+                if (result == null) { codes.add("net"); return@repeat }
                 val (code, text) = result
+                codes.add("$code")
                 if (code in 200..299) {
                     lastMs = System.currentTimeMillis() - t0
+                    lastInfo = "$model · ${codes.joinToString(",")} · ${lastMs / 100 / 10.0}s"
                     if (model !in tried.take(1)) onModelChanged(model)
                     return@withContext parse(text)
                 }
@@ -177,7 +188,10 @@ class Gemini(
                 if (modelProblem && next != null) {
                     model = next   // model retired or unknown -> try the next one
                 } else if (code == 429 || code >= 500) {
-                    delay(4000L * (attempt + 1))
+                    // rate-limited/busy: switch to another model (separate quota) instead of waiting
+                    coolDown[model] = System.currentTimeMillis() + 60_000
+                    val alt = Prefs.FALLBACK_MODELS.firstOrNull { it !in tried && (coolDown[it] ?: 0) < System.currentTimeMillis() }
+                    if (alt != null) model = alt else delay(1500L * (attempt + 1))
                 } else {
                     throw GeminiException(lastErr)
                 }
@@ -185,6 +199,7 @@ class Gemini(
                 // no disconnect(): the connection stays warm for the next step
             }
         }
+        lastInfo = "$model · ${codes.joinToString(",")} · bigo"
         throw GeminiException("Hindi makakonekta kay Gemini. $lastErr")
     }
 

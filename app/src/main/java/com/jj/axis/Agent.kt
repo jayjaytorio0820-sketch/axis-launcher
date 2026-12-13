@@ -427,12 +427,12 @@ Mga patakaran:
                 while (true) {
                     delay(1000)
                     val s = (System.currentTimeMillis() - tStep) / 1000
-                    layer.status = "Planner: nag-iisip… ${s}s" + if (s >= 6) " (mahina ang internet?)" else ""
+                    layer.status = "Planner: nag-iisip… ${s}s" + if (s >= 6) " (abala si Gemini, lilipat ng model…)" else ""
                 }
             }
             val reply: JSONObject = try { gemini.askJson(sys, prompt, imageJpeg = shot) } finally { scan.cancel(); ticker.cancel() }
             val secs = (System.currentTimeMillis() - tStep) / 100 / 10.0
-            timings.add("hakbang $step: ${secs}s${if (shot != null) " +screenshot" else ""}")
+            timings.add("hakbang $step: ${secs}s${if (shot != null) " +screenshot" else ""} [${Gemini.lastInfo}]")
             val sigBefore = ScreenReader.signature(pkg, els)
             layer.highlights = emptyList()
             layer.reader.bubble = null

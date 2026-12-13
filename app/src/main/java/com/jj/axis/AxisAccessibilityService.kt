@@ -350,7 +350,7 @@ class AxisAccessibilityService : AccessibilityService() {
                 lastTranscribeMs = System.currentTimeMillis() - t0
                 if (text.isBlank()) {
                     val msg = if (err.isNotBlank()) "Hindi ko naintindihan: $err" else "Hindi ko naintindihan. Subukan ulit, mas malapit sa mic."
-                    Store.addLog("(boses)", msg, listOf("pag-intindi ng boses: ${lastTranscribeMs / 100 / 10.0}s"))
+                    Store.addLog("(boses)", msg, listOf("pag-intindi ng boses: ${lastTranscribeMs / 100 / 10.0}s", "[${Gemini.lastInfo}]"))
                     finishIdle(msg)
                 } else {
                     val cmd = try { Vocab.fix(text) } catch (e: Throwable) { text }
@@ -712,6 +712,7 @@ class AxisAccessibilityService : AccessibilityService() {
         val wantsVoice = Agent.wantsSpokenAnswer(text)
         val tStart = System.currentTimeMillis()
         val heard = lastTranscribeMs; lastTranscribeMs = 0
+        val heardInfo = Gemini.lastInfo
         agentJob = scope.launch {
             val agent = Agent(this@AxisAccessibilityService)
             val result = try {
@@ -724,7 +725,7 @@ class AxisAccessibilityService : AccessibilityService() {
             }
             val total = (System.currentTimeMillis() - tStart) / 100 / 10.0
             val speed = buildList {
-                if (heard > 0) add("pag-intindi ng boses: ${heard / 100 / 10.0}s")
+                if (heard > 0) add("pag-intindi ng boses: ${heard / 100 / 10.0}s [$heardInfo]")
                 addAll(agent.timings)
                 add("kabuuan: ${total}s")
             }
