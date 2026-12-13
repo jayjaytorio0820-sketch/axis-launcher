@@ -211,6 +211,82 @@ Mga patakaran:
         return say
     }
 
+    // ---------- offline screen actions: type / send / enter / click / scroll / clear ----------
+    private val typeRx = Regex("^(?:type|write|enter text|input|i-?type(?: mo)?|isulat mo)(?: this| in| ang)?\\s*[:,-]?\\s+(.+?)(?:[,.]?\\s+(?:and|then|at|tapos)\\s+(send(?: it)?|press send|press enter|enter|search|submit|post(?: it)?|i-?send))?$", RegexOption.IGNORE_CASE)
+    private val sendRx = Regex("^(?:send(?: it| the message| na)?|press send|tap send|click send|i-?send(?: mo)?(?: na)?|ipadala(?: mo)?(?: na)?)$", RegexOption.IGNORE_CASE)
+    private val enterRx = Regex("^(?:press enter|enter|hit enter|press search|submit|i-?enter)$", RegexOption.IGNORE_CASE)
+    private val clickRx = Regex("^(?:click|tap|press|select|choose|pindutin(?: mo)?|i-?click(?: mo)?|i-?tap(?: mo)?)(?: on| the| ang| yung)*\\s+(.+?)(?:\\s+button)?$", RegexOption.IGNORE_CASE)
+    private val scrollRx = Regex("^(?:scroll|swipe|mag-?scroll)\\s+(up|down|left|right|pataas|pababa)$|^(?:page|go) (down|up)$", RegexOption.IGNORE_CASE)
+    private val clearTextRx = Regex("^(?:clear|delete|erase|burahin)(?: the| all| ang| lahat ng)* (?:text|typed text|message|tinype)$", RegexOption.IGNORE_CASE)
+    private val sendLabelRx = Regex("(?i)^(send|ipadala|post|reply|submit|share)$|send_button|send|composer_send")
+
+    private fun findSend(els: List<UiElement>) =
+        els.firstOrNull { sendLabelRx.containsMatchIn(it.text) || it.rid.contains("send", true) }
+
+    private suspend fun clickWithCursor(e: UiElement): Boolean {
+        layer.focusRect = e.bounds
+        moveClickerTo(e.bounds.exactCenterX(), e.bounds.exactCenterY())
+        layer.clicker.ripple = 0.01f
+        val ok = svc.clickElement(e)
+        layer.focusRect = null
+        return ok
+    }
+
+    private suspend fun doSend(): String? {
+        svc.waitForIdle(minMs = 150, quietMs = 180, maxMs = 800)
+        val btn = findSend(svc.readScreen()) ?: return if (svc.pressEnter()) t("Pinindot ang Enter.", "Pressed Enter.") else t("Walang Send button sa screen.", "I can't find a Send button on this screen.")
+        if (svc.prefs.confirmSend && !svc.confirm(t("I-send?", "Send it?"))) return t("Hindi ko itinuloy.", "Okay, not sent.")
+        return if (clickWithCursor(btn)) t("Naipadala.", "Sent.") else t("Hindi ma-pindot ang Send.", "Couldn't tap Send.")
+    }
+
+    /** Things done directly on the current screen, no AI needed (work offline). */
+    private suspend fun screenAction(c: String): String? {
+        val lowerC = c.lowercase()
+        en = !Regex("(?i)\\b(ang|ng|mo|na|po|nga|yung|i-?type|isulat|pindutin|ipadala|burahin|mag-?scroll|pataas|pababa)\\b").containsMatchIn(c)
+        layer.clicker.visible = true
+        typeRx.find(c)?.let { m ->
+            val text = m.groupValues[1].trim()
+            val then = m.groupValues[2].lowercase()
+            val els = svc.readScreen()
+            val field = els.firstOrNull { it.editable && it.state.contains("focused") } ?: els.firstOrNull { it.editable }
+            field?.let { moveClickerTo(it.bounds.exactCenterX(), it.bounds.exactCenterY()) }
+            if (!svc.typeInto(field, text)) return t("Walang text box sa screen na mata-type-an.", "There's no text box on this screen to type in.")
+            history.add("@type:$text")
+            if (then.isBlank()) return t("Na-type: $text", "Typed: $text")
+            return if (then.contains("enter") || then.contains("search") || then.contains("submit")) {
+                if (svc.pressEnter()) t("Na-type at pinindot ang Enter.", "Typed and pressed Enter.") else doSend()
+            } else doSend()
+        }
+        if (sendRx.matches(lowerC)) return doSend()
+        if (enterRx.matches(lowerC)) return if (svc.pressEnter()) t("Pinindot ang Enter.", "Pressed Enter.") else t("Walang Enter dito.", "No Enter key here.")
+        if (clearTextRx.matches(lowerC)) {
+            val els = svc.readScreen()
+            val f = els.firstOrNull { it.editable && it.state.contains("focused") } ?: els.firstOrNull { it.editable }
+                ?: return t("Walang text box.", "No text box here.")
+            val args = android.os.Bundle().apply { putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "") }
+            f.node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            return t("Binura ang text.", "Text cleared.")
+        }
+        scrollRx.find(lowerC)?.let { m ->
+            val dir = (m.groupValues[1].ifBlank { m.groupValues[2] }).let { if (it == "pataas") "up" else if (it == "pababa") "down" else it }
+            svc.swipe(when (dir) { "down" -> "up"; "up" -> "down"; "left" -> "right"; else -> "left" })
+            return t("Nag-scroll $dir.", "Scrolled $dir.")
+        }
+        clickRx.find(c)?.let { m ->
+            val target = m.groupValues[1].trim().trimEnd('.', '!')
+            if (target.isBlank() || target.split(" ").size > 6) return null
+            val els = svc.readScreen()
+            val e = els.firstOrNull { it.text.equals(target, true) }
+                ?: els.firstOrNull { it.clickable && it.text.startsWith(target, true) }
+                ?: els.firstOrNull { it.text.contains(target, true) }
+                ?: els.firstOrNull { it.rid.replace('_', ' ').contains(target, true) }
+                ?: return null                 // not found by name -> let the AI (if online) figure it out
+            if (svc.prefs.confirmSend && sendWords.containsMatchIn(e.text) && !svc.confirm(t("I-${e.text}?", "${e.text}?"))) return t("Hindi ko itinuloy.", "Okay, cancelled.")
+            return if (clickWithCursor(e)) t("Pinindot: ${e.text.ifBlank { target }}", "Tapped: ${e.text.ifBlank { target }}") else t("Hindi ma-pindot.", "Couldn't tap it.")
+        }
+        return null
+    }
+
     /** Cleans a spoken command: trailing dots, fillers ("now", "okay", "please", "hey Axis"), "the/my". */
     private fun normalize(c: String): String {
         var t = c.trim().trimEnd('.', '!', '?', ',').trim()
@@ -223,6 +299,7 @@ Mga patakaran:
         val command = normalize(rawCommand)
         en = !Regex("(?i)\\b(ang|ng|mga|sa|ko|mo|na|ay|po|ba|nga|naman|yung|ung|buksan|isara|anong|ano|paki|tandaan|basahin|alas|ngayon|gisingin|i-?search|hanapin|kay|si|ni|lang|ako|ikaw)\\b").containsMatchIn(command)
         features(command)?.let { answer = it; return null }
+        screenAction(command)?.let { answer = it; return null }
         val parts = command.trim().split(splitRx).map { it.trim().trimEnd('.', '!', ',') }.filter { it.isNotEmpty() }
         if (parts.isEmpty()) return command
         val first = parts[0]

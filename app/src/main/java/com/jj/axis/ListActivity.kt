@@ -19,6 +19,7 @@ import java.util.Locale
 val OFFLINE_HELP = listOf(
     "Apps" to listOf("Open YouTube", "Go to my Messenger", "Close this app", "Go back", "Go home"),
     "Alarm & timer" to listOf("Set an alarm for 5:15 AM", "Wake me up at 6:30 PM", "Set a timer for 10 minutes"),
+    "Typing & tapping (any app)" to listOf("Type hello, I'm on my way", "Type I'm on my way and send", "Send it", "Press enter", "Click Search", "Tap Like", "Scroll down", "Scroll up", "Clear the text"),
     "Flashlight" to listOf("Turn on the flashlight", "Turn off the flashlight"),
     "Time & date" to listOf("What time is it?", "What's today's date?", "What day is it?"),
     "Notifications" to listOf("Read my notifications", "Read my messages"),
