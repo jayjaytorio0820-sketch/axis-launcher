@@ -30,6 +30,7 @@ class AgentCursor(val name: String, val color: Int) {
     var visible = false
     var bubble: String? = null
     var ripple = 0f   // 0 = none, >0 animating
+    val trail = ArrayDeque<Pair<Float, Float>>()
 }
 
 /**
@@ -51,12 +52,14 @@ class CursorLayer(ctx: Context) : View(ctx) {
 
     private val d = resources.displayMetrics.density
     private val arrow = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * d; color = Color.BLACK }
+    private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.2f * d; color = 0xE6FFFFFF.toInt() }
+    private val glowDot = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val capBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1f * d }
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11f * d; typeface = Typeface.DEFAULT_BOLD; color = Color.BLACK }
     private val pill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val hl = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * d }
     private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3f * d }
-    private val capBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6070B14.toInt() }
+    private val capBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xD90A0F1C.toInt() }
     private val capText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 14f * d }
     private val capStatus = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF5AB0FF.toInt(); textSize = 12f * d; typeface = Typeface.DEFAULT_BOLD }
     private val bubbleText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 11f * d }
@@ -75,8 +78,10 @@ class CursorLayer(ctx: Context) : View(ctx) {
     private fun step() {
         t += 0.016f
         for (c in cursors) {
-            c.x += (c.tx - c.x) * 0.16f
-            c.y += (c.ty - c.y) * 0.16f
+            if (c.visible) { c.trail.addFirst(c.x to c.y); while (c.trail.size > 7) c.trail.removeLast() }
+            c.x += (c.tx - c.x) * 0.28f
+            c.y += (c.ty - c.y) * 0.28f
+            if (kotlin.math.abs(c.tx - c.x) < 1.2f && kotlin.math.abs(c.ty - c.y) < 1.2f) { c.x = c.tx; c.y = c.ty }
             if (c.ripple > 0f) { c.ripple += 0.05f; if (c.ripple > 1f) c.ripple = 0f }
         }
         if (planner.visible && planner.bubble != null) {
@@ -97,18 +102,27 @@ class CursorLayer(ctx: Context) : View(ctx) {
 
     override fun onDraw(canvas: Canvas) {
         // element highlights (what Reader is scanning)
-        hl.color = 0x884ADE80.toInt()
-        for (r in highlights) canvas.drawRect(r, hl)
+        hl.color = 0x554ADE80.toInt()
+        for (r in highlights) canvas.drawRoundRect(RectF(r), 6 * d, 6 * d, hl)
         focusRect?.let {
             hl.color = 0xFF5AB0FF.toInt()
-            canvas.drawRoundRect(RectF(it), 8 * d, 8 * d, hl)
+            hl.setShadowLayer(8 * d, 0f, 0f, 0xFF5AB0FF.toInt())
+            val L = 12 * d
+            val r = RectF(it)
+            canvas.drawLine(r.left, r.top, r.left + L, r.top, hl); canvas.drawLine(r.left, r.top, r.left, r.top + L, hl)
+            canvas.drawLine(r.right, r.top, r.right - L, r.top, hl); canvas.drawLine(r.right, r.top, r.right, r.top + L, hl)
+            canvas.drawLine(r.left, r.bottom, r.left + L, r.bottom, hl); canvas.drawLine(r.left, r.bottom, r.left, r.bottom - L, hl)
+            canvas.drawLine(r.right, r.bottom, r.right - L, r.bottom, hl); canvas.drawLine(r.right, r.bottom, r.right, r.bottom - L, hl)
+            hl.clearShadowLayer()
         }
         for (c in cursors) {
             if (!c.visible) continue
             if (c.ripple > 0f) {
                 ripplePaint.color = c.color
                 ripplePaint.alpha = ((1f - c.ripple) * 255).toInt()
-                canvas.drawCircle(c.x, c.y, 8 * d + c.ripple * 34 * d, ripplePaint)
+                canvas.drawCircle(c.x, c.y, 6 * d + c.ripple * 30 * d, ripplePaint)
+                ripplePaint.alpha = ((1f - c.ripple) * 140).toInt()
+                canvas.drawCircle(c.x, c.y, 2 * d + c.ripple * 16 * d, ripplePaint)
             }
             drawArrow(canvas, c)
             c.bubble?.let { drawBubble(canvas, c, it) }
@@ -128,9 +142,22 @@ class CursorLayer(ctx: Context) : View(ctx) {
             lineTo(c.x + 14 * s, c.y + 12 * s)
             close()
         }
+        // motion trail
+        var a = 90
+        for ((tx, ty) in c.trail) {
+            glowDot.color = c.color; glowDot.alpha = a
+            canvas.drawCircle(tx, ty, 3.2f * d * (a / 90f), glowDot)
+            a = (a * 0.72f).toInt()
+        }
+        // soft glow under the arrow, then the arrow; the TIP is exactly at (x, y)
         arrow.color = c.color
+        arrow.setShadowLayer(10 * d, 0f, 0f, c.color)
         canvas.drawPath(p, arrow)
+        arrow.clearShadowLayer()
         canvas.drawPath(p, outline)
+        // precise target dot at the tip
+        glowDot.color = Color.WHITE; glowDot.alpha = 230
+        canvas.drawCircle(c.x, c.y, 1.8f * d, glowDot)
         // name tag
         val w = label.measureText(c.name) + 12 * d
         val r = RectF(c.x + 14 * s, c.y + 16 * s, c.x + 14 * s + w, c.y + 16 * s + 18 * d)
@@ -154,7 +181,10 @@ class CursorLayer(ctx: Context) : View(ctx) {
         val h = 64 * d
         val top = height - h - 56 * d
         val r = RectF(12 * d, top, width - 12 * d, top + h)
-        canvas.drawRoundRect(r, 18 * d, 18 * d, capBg)
+        canvas.drawRoundRect(r, 22 * d, 22 * d, capBg)
+        capBorder.shader = android.graphics.LinearGradient(r.left, r.top, r.right, r.bottom,
+            intArrayOf(0xAA5AB0FF.toInt(), 0x33FFFFFF, 0xAAF5C542.toInt()), null, android.graphics.Shader.TileMode.CLAMP)
+        canvas.drawRoundRect(r, 22 * d, 22 * d, capBorder)
         // little waveform while active
         if (active) {
             for (i in 0 until 5) {
@@ -190,13 +220,17 @@ class AgentOverlay(private val ctx: Context, private val onBubbleTap: () -> Unit
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             flags,
             PixelFormat.TRANSLUCENT
-        )
+        ).apply {
+            if (android.os.Build.VERSION.SDK_INT >= 30) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            else if (android.os.Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
     }
 
     fun showLayer() {
         if (layerAdded) { layer.start(); return }
         val p = overlayParams(false, WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
         p.gravity = Gravity.TOP or Gravity.START
+        p.x = 0; p.y = 0
         try { wm.addView(layer, p); layerAdded = true } catch (_: Exception) {}
         layer.post { layer.placeAll(layer.width / 2f, layer.height * 0.75f) }
         layer.start()
@@ -224,7 +258,9 @@ class AgentOverlay(private val ctx: Context, private val onBubbleTap: () -> Unit
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                colors = intArrayOf(0xFF5AB0FF.toInt(), 0xFF1E3A8A.toInt())
+                gradientType = GradientDrawable.RADIAL_GRADIENT
+                gradientRadius = 34 * d
+                colors = intArrayOf(0xFF8FD0FF.toInt(), 0xFF2B6CE0.toInt(), 0xFF0B1E4D.toInt())
                 setStroke((2 * d).toInt(), 0x66FFFFFF)
             }
             alpha = 0.92f
@@ -259,6 +295,12 @@ class AgentOverlay(private val ctx: Context, private val onBubbleTap: () -> Unit
             running -> "■"
             else -> "◉"
         }
+    }
+
+    fun setBubbleWake(on: Boolean) {
+        val b = bubble ?: return
+        (b.background as? GradientDrawable)?.setStroke(((if (on) 3 else 2) * d).toInt(), if (on) 0xFF4ADE80.toInt() else 0x66FFFFFF)
+        if (on && b.text == "◉") b.text = "◉"
     }
 
     fun hideBubble() {

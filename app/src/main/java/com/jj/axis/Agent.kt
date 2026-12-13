@@ -11,14 +11,26 @@ import java.net.URLEncoder
  */
 class Agent(private val svc: AxisAccessibilityService) {
 
+    companion object {
+        private val blocked = listOf(
+            "gcash", "paymaya", "maya", "bdo", "bpi", "metrobank", "landbank", "unionbank",
+            "securitybank", "rcbc", "pnb", "chinabank", "seabank", "gotyme", "coins.ph", "binance", "paypal",
+            "wallet", "banking", "bank"
+        )
+        fun isBlockedPkg(pkg: String) = blocked.any { pkg.lowercase().contains(it) }
+
+        private val askRx = Regex(
+            "\\b(read|basahin|basa|what|what's|whats|who|when|where|how many|how much|tell me|sabihin|ano|anong|ano'ng|sino|kailan|saan|ilan|ilang|magkano|oras|time|date|petsa)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        /** Axis talks back only when you asked it to read or answer something. */
+        fun wantsSpokenAnswer(cmd: String) = askRx.containsMatchIn(cmd)
+    }
+
     private val layer get() = svc.overlay.layer
     private val history = ArrayList<String>()
+    private var answer: String? = null
 
-    private val blockedPkgs = listOf(
-        "gcash", "globe.gcash", "paymaya", "maya", "bdo", "bpi", "metrobank", "landbank", "unionbank",
-        "securitybank", "rcbc", "pnb", "chinabank", "seabank", "gotyme", "coins.ph", "binance", "paypal",
-        "wallet", "banking", "bank"
-    )
     private val sendWords = Regex(
         "\\b(send|ipadala|i-send|post|i-post|share|ibahagi|publish|reply|comment|tweet|upload|submit)\\b",
         RegexOption.IGNORE_CASE
@@ -70,6 +82,24 @@ Mga patakaran:
         val rest = parts.drop(1).joinToString(" at ")
         val lower = first.lowercase()
 
+        // ---- instant answers (no internet needed) ----
+        if (Regex("(?i)(what time|anong oras|ano ang oras|time na|oras na|what's the time|whats the time)").containsMatchIn(first)) {
+            val t = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US).format(java.util.Date())
+            history.add("time"); answer = "Alas $t na."; return null
+        }
+        if (Regex("(?i)(what('s| is)? the date|anong petsa|ano ang petsa|what day|anong araw)").containsMatchIn(first)) {
+            val t = java.text.SimpleDateFormat("EEEE, MMMM d", java.util.Locale.US).format(java.util.Date())
+            history.add("date"); answer = "Ngayon ay $t."; return null
+        }
+        if (Regex("(?i)(read|basahin|basa).*(notif)").containsMatchIn(first)) {
+            history.add("notif"); answer = svc.readNotifications(messagesOnly = false); return null
+        }
+        if (Regex("(?i)(read|basahin|basa).*(message|mensahe|chat|text)").containsMatchIn(first) &&
+            !Regex("(?i)\\b(sa|in|from|ni|kay)\\b").containsMatchIn(first)) {
+            val r = svc.readNotifications(messagesOnly = true)
+            if (!r.startsWith("Walang")) { history.add("msgs"); answer = r; return null }
+            // nothing in notifications -> let the AI read the open chat on screen
+        }
         if (lower in listOf("back", "go back", "bumalik", "balik")) { svc.back(); history.add("back"); return rest.ifBlank { null } }
         if (lower in listOf("home", "go home", "umuwi", "sa home")) { svc.home(); history.add("home"); return rest.ifBlank { null } }
         if (closeRx.matches(first)) {
@@ -123,7 +153,7 @@ Mga patakaran:
         layer.clicker.visible = true
 
         // 1) Instant local handling for simple parts
-        val remaining = fastPath(command) ?: return "Tapos na."
+        val remaining = fastPath(command) ?: return answer ?: "Tapos na."
         val handledLocally = history.isNotEmpty()
         if (!svc.isOnline()) {
             return if (handledLocally) "Nagawa ko ang kaya offline. Kailangan ng internet para sa natitira: $remaining"
@@ -135,7 +165,7 @@ Mga patakaran:
             svc.waitForIdle(minMs = if (step == 1 && !handledLocally) 60 else 200, quietMs = 280, maxMs = 1800)
 
             val pkg = svc.currentPackage()
-            if (blockedPkgs.any { pkg.lowercase().contains(it) } && pkg != svc.packageName) {
+            if (isBlockedPkg(pkg) && pkg != svc.packageName) {
                 return "Hindi ako gagalaw sa banking o payment app. Ikaw na ang bahala dito."
             }
             val els = svc.readScreen()
@@ -189,10 +219,14 @@ Mga patakaran:
         }
     }
 
+    /** Glide the Axis cursor and make sure its tip is EXACTLY on the target before acting. */
     private suspend fun moveClickerTo(x: Float, y: Float) {
-        layer.clicker.tx = x
-        layer.clicker.ty = y
-        delay(160)
+        val c = layer.clicker
+        c.tx = x; c.ty = y
+        var waited = 0
+        while (waited < 300 && (kotlin.math.abs(c.x - x) > 2f || kotlin.math.abs(c.y - y) > 2f)) { delay(16); waited += 16 }
+        c.x = x; c.y = y
+        layer.postInvalidate()
     }
 
     private suspend fun act(action: String, r: JSONObject, els: List<UiElement>): String {

@@ -56,14 +56,18 @@ class AxisAccessibilityService : AccessibilityService() {
         if (AppRepo.apps.isEmpty()) AppRepo.load(this)
         if (prefs.showBubble) overlay.showBubble()
         tts = TextToSpeech(this) { st -> ttsReady = st == TextToSpeech.SUCCESS }
+        registerScreen()
         toast("Axis agent: handa na")
+        overlay.layer.postDelayed({ resumeWake() }, 1500)
     }
 
     @Volatile private var lastEventAt = 0L
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null) return
+        if (event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) { recordNotification(event); return }
         // ignore our own overlay windows
-        if (event?.packageName?.toString() == packageName) return
+        if (event.packageName?.toString() == packageName) return
         lastEventAt = android.os.SystemClock.uptimeMillis()
     }
 
@@ -82,6 +86,7 @@ class AxisAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         instance = null
         agentJob?.cancel()
+        try { unregisterReceiver(screenReceiver) } catch (_: Exception) {}
         recognizer?.destroy()
         tts?.shutdown()
         if (::overlay.isInitialized) overlay.destroy()
@@ -96,14 +101,61 @@ class AxisAccessibilityService : AccessibilityService() {
     private fun onBubbleTap() {
         when {
             isRunning -> stopAgent("Itinigil mo ang utos.")
-            listening -> recognizer?.stopListening()
+            listening && purpose == Purpose.COMMAND -> recognizer?.stopListening()
             else -> startListening()
+        }
+    }
+
+    // ---------------- Notifications (for "read the notification / message") ----------------
+
+    data class Notif(val app: String, val pkg: String, val title: String, val text: String, val at: Long)
+    val notifs = ArrayDeque<Notif>()
+    private val msgPkgs = listOf("orca", "messenger", "telegram", "viber", "whatsapp", "messaging", "mms", "sms", "instagram", "discord", "line")
+
+    private fun recordNotification(e: AccessibilityEvent) {
+        val pkg = e.packageName?.toString() ?: return
+        if (pkg == packageName || Agent.isBlockedPkg(pkg)) return
+        val n = e.parcelableData as? android.app.Notification
+        val title = n?.extras?.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString() ?: ""
+        val body = n?.extras?.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString()
+            ?: e.text.joinToString(" ")
+        if (title.isBlank() && body.isBlank()) return
+        val label = AppRepo.apps.firstOrNull { it.pkg == pkg }?.label ?: pkg.substringAfterLast('.')
+        notifs.addFirst(Notif(label, pkg, title, body, System.currentTimeMillis()))
+        while (notifs.size > 30) notifs.removeLast()
+    }
+
+    fun readNotifications(messagesOnly: Boolean): String {
+        val list = notifs.filter { !messagesOnly || msgPkgs.any { m -> it.pkg.contains(m) } }.take(5)
+        if (list.isEmpty()) return if (messagesOnly) "Walang bagong message." else "Walang bagong notification."
+        return list.joinToString(". ") { n ->
+            listOf(n.app, n.title, n.text).filter { it.isNotBlank() }.distinct().joinToString(": ")
         }
     }
 
     // ---------------- Voice ----------------
 
+    enum class Purpose { COMMAND, CONFIRM, WAKE }
+    private var purpose = Purpose.COMMAND
     private var voiceAttempt = 0
+    private var confirmCallback: ((Boolean) -> Unit)? = null
+    private var confirmTries = 0
+    private var screenOn = true
+    private val wakeRx = Regex("\\b(hey|hi|ok|okay|hoy)?\\s*(axis|access|axes|aksis|accesses|aksess)\\b[,.!]?\\s*", RegexOption.IGNORE_CASE)
+    private val yesRx = Regex("\\b(go|send|sige|oo|yes|yeah|yup|ituloy|i-?send|ipadala|ok|okay|post|game|tara)\\b", RegexOption.IGNORE_CASE)
+    private val noRx = Regex("\\b(cancel|huwag|wag|hindi|no|nope|stop|teka|wait|ayoko)\\b", RegexOption.IGNORE_CASE)
+
+    private val screenReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: android.content.Context?, i: Intent?) {
+            screenOn = i?.action != Intent.ACTION_SCREEN_OFF
+            if (screenOn) resumeWake() else if (purpose == Purpose.WAKE) stopRecognizer()
+        }
+    }
+
+    fun registerScreen() {
+        val f = android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT); addAction(Intent.ACTION_SCREEN_ON) }
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenReceiver, f, RECEIVER_NOT_EXPORTED) else registerReceiver(screenReceiver, f)
+    }
 
     /** Prefer Google's speech service (Honor may default to a different, weaker one). */
     private fun pickRecognizer(): android.content.ComponentName? {
@@ -123,7 +175,30 @@ class AxisAccessibilityService : AccessibilityService() {
     private fun onDeviceVoiceAvailable(): Boolean =
         Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
 
+    private fun stopRecognizer() {
+        listening = false
+        try { recognizer?.cancel(); recognizer?.destroy() } catch (_: Exception) {}
+        recognizer = null
+    }
+
+    /** Hands-free "Hey Axis": keeps listening quietly while the screen is on. */
+    fun resumeWake() {
+        if (!::prefs.isInitialized || !prefs.wakeWord || !screenOn || isRunning || confirmCallback != null) return
+        if (listening && purpose != Purpose.WAKE) return
+        if (tts?.isSpeaking == true) { overlay.layer.postDelayed({ resumeWake() }, 700); return }
+        purpose = Purpose.WAKE
+        voiceAttempt = 0
+        listenOnce()
+    }
+
+    fun refreshWake() {
+        if (prefs.wakeWord) resumeWake() else if (purpose == Purpose.WAKE) { stopRecognizer(); overlay.setBubbleListening(false, false) }
+    }
+
     fun startListening() {
+        tts?.stop()
+        stopRecognizer()
+        purpose = Purpose.COMMAND
         voiceAttempt = 0
         listenOnce()
     }
@@ -137,54 +212,72 @@ class AxisAccessibilityService : AccessibilityService() {
             toast("Walang speech recognition sa phone na ito. I-install/i-update ang Google app.")
             return
         }
-        recognizer?.destroy()
-        // attempt 0: Google service + your language; 1: Google + en-US; 2: phone default service
+        try { recognizer?.destroy() } catch (_: Exception) {}
+        val p = purpose
         val offline = !isOnline()
-        val useOnDevice = offline && onDeviceVoiceAvailable()
+        // wake loop prefers the on-device recognizer (no data, no server round-trip)
+        val useOnDevice = (offline || p == Purpose.WAKE) && onDeviceVoiceAvailable()
         val comp = if (voiceAttempt < 2) pickRecognizer() else null
-        // offline: English only (offline Filipino packs are usually not available)
-        val lang = if (offline || voiceAttempt > 0) "en-US" else prefs.language
-        if (offline) overlay.layer.status = "Nakikinig (offline, English)…"
+        val lang = if (offline || voiceAttempt > 0 || p == Purpose.WAKE) "en-US" else prefs.language
         val r = when {
             useOnDevice && Build.VERSION.SDK_INT >= 31 -> SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
             comp != null -> SpeechRecognizer.createSpeechRecognizer(this, comp)
             else -> SpeechRecognizer.createSpeechRecognizer(this)
         }
         recognizer = r
-        overlay.showLayer()
-        overlay.layer.active = true
-        overlay.layer.status = if (offline) "Nakikinig (offline, English)…" else "Nakikinig…"
-        overlay.layer.caption = ""
         listening = true
-        overlay.setBubbleListening(true, false)
-        statusListener?.invoke("Nakikinig…")
+        if (p == Purpose.COMMAND) {
+            overlay.showLayer()
+            overlay.layer.active = true
+            overlay.layer.status = if (offline) "Nakikinig (offline, English)…" else "Nakikinig… (magsalita ka)"
+            overlay.layer.caption = ""
+            overlay.setBubbleListening(true, false)
+            statusListener?.invoke("Nakikinig…")
+        } else if (p == Purpose.CONFIRM) {
+            overlay.layer.status = "Sabihin: \"go send it\" o \"cancel\""
+        } else {
+            overlay.setBubbleListening(false, false)
+            overlay.setBubbleWake(true)
+        }
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {}
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() { overlay.layer.status = "Pinoproseso…" }
+            override fun onEndOfSpeech() { if (p == Purpose.COMMAND) overlay.layer.status = "Pinoproseso…" }
             override fun onEvent(eventType: Int, params: Bundle?) {}
             override fun onPartialResults(partialResults: Bundle?) {
-                val p = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                if (!p.isNullOrBlank()) overlay.layer.caption = p
+                val t = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                if (!t.isNullOrBlank() && p != Purpose.WAKE) overlay.layer.caption = t
             }
             override fun onResults(results: Bundle?) {
                 listening = false
-                overlay.setBubbleListening(false, false)
-                val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                if (text.isNullOrBlank()) finishIdle("Wala akong narinig.") else runCommand(text)
+                val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim() ?: ""
+                when (p) {
+                    Purpose.COMMAND -> {
+                        overlay.setBubbleListening(false, false)
+                        if (text.isBlank()) { finishIdle("Wala akong narinig."); resumeWake() }
+                        else runCommand(wakeRx.replaceFirst(text, "").trim().ifBlank { text })
+                    }
+                    Purpose.CONFIRM -> handleConfirmSpeech(text)
+                    Purpose.WAKE -> handleWake(text)
+                }
             }
             override fun onError(error: Int) {
-                // 5 client, 11 server disconnected, 12/13 language not supported/unavailable
+                listening = false
+                if (p == Purpose.WAKE) {
+                    // silence/no-match is normal in the wake loop: just listen again
+                    overlay.layer.postDelayed({ if (purpose == Purpose.WAKE) resumeWake() }, if (error in listOf(6, 7)) 150 else 1500)
+                    return
+                }
+                if (p == Purpose.CONFIRM) { handleConfirmSpeech(""); return }
                 if (error in listOf(5, 11, 12, 13) && voiceAttempt < 2) {
                     voiceAttempt++
                     overlay.layer.status = "Nakikinig… (subok ${voiceAttempt + 1})"
-                    r.destroy()
+                    try { r.destroy() } catch (_: Exception) {}
                     overlay.layer.postDelayed({ listenOnce() }, 250)
                     return
                 }
-                listening = false
                 overlay.setBubbleListening(false, false)
                 val msg = when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Hindi kita narinig. Subukan ulit."
@@ -195,6 +288,7 @@ class AxisAccessibilityService : AccessibilityService() {
                     else -> "Voice error ($error). I-tap si AXIS para mag-type na lang."
                 }
                 finishIdle(msg)
+                resumeWake()
             }
         })
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -202,15 +296,56 @@ class AxisAccessibilityService : AccessibilityService() {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
-            if (offline) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            if (offline || p == Purpose.WAKE) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            if (p == Purpose.COMMAND) {
+                // give you time to finish your sentence before Axis jumps in
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 2000L)
+            }
         }
-        r.startListening(intent)
+        try { r.startListening(intent) } catch (e: Exception) { listening = false }
     }
 
+    private fun handleWake(text: String) {
+        val m = wakeRx.find(text)
+        if (m == null) { resumeWake(); return }
+        overlay.setBubbleWake(false)
+        val rest = text.substring(m.range.last + 1).trim()
+        if (rest.split(" ").size >= 2) {
+            runCommand(rest)               // "Hey Axis, buksan ang YouTube"
+        } else {
+            vibrate()
+            startListening()               // "Hey Axis" … then say the command
+        }
+    }
+
+    private fun handleConfirmSpeech(text: String) {
+        val cb = confirmCallback ?: return
+        when {
+            text.isNotBlank() && noRx.containsMatchIn(text) -> { overlay.dismissConfirm(); confirmCallback = null; cb(false) }
+            text.isNotBlank() && yesRx.containsMatchIn(text) -> { overlay.dismissConfirm(); confirmCallback = null; cb(true) }
+            confirmTries < 4 -> {
+                confirmTries++
+                overlay.layer.postDelayed({ if (confirmCallback != null) { purpose = Purpose.CONFIRM; voiceAttempt = 0; listenOnce() } }, 200)
+            }
+            else -> overlay.layer.status = "I-tap ang Go o Cancel"
+        }
+    }
+
+    private fun vibrate() {
+        try {
+            val v = getSystemService(android.os.Vibrator::class.java)
+            v?.vibrate(android.os.VibrationEffect.createOneShot(40, 180))
+        } catch (_: Exception) {}
+    }
+
+    /** Speaks only when you asked it to read or answer something. */
     fun speak(text: String) {
         if (!prefs.speakReplies || !ttsReady || text.isBlank()) return
+        if (purpose == Purpose.WAKE && listening) stopRecognizer()
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "axis")
     }
 
@@ -218,12 +353,16 @@ class AxisAccessibilityService : AccessibilityService() {
 
     fun runCommand(text: String) {
         agentJob?.cancel()
+        tts?.stop()
+        if (purpose == Purpose.WAKE) stopRecognizer()
+        overlay.setBubbleWake(false)
         overlay.showLayer()
         overlay.layer.active = true
         overlay.layer.caption = text
         overlay.layer.status = "Axis: sinisimulan…"
         overlay.setBubbleListening(false, true)
         statusListener?.invoke("Ginagawa: $text")
+        val wantsVoice = Agent.wantsSpokenAnswer(text)
         agentJob = scope.launch {
             val result = try {
                 Agent(this@AxisAccessibilityService).run(text)
@@ -232,14 +371,17 @@ class AxisAccessibilityService : AccessibilityService() {
             } catch (e: Exception) {
                 "May error: ${e.message}"
             }
-            finishIdle(result, speakIt = true)
+            finishIdle(result, speakIt = wantsVoice)
+            overlay.layer.postDelayed({ resumeWake() }, if (wantsVoice) 400 else 300)
         }
     }
 
     fun stopAgent(msg: String) {
         agentJob?.cancel()
+        confirmCallback = null
         overlay.dismissConfirm()
         finishIdle(msg)
+        resumeWake()
     }
 
     private fun finishIdle(msg: String, speakIt: Boolean = false) {
@@ -255,9 +397,22 @@ class AxisAccessibilityService : AccessibilityService() {
         if (speakIt) speak(msg)
     }
 
+    /** Confirm by voice ("go send it" / "cancel") or by tapping Go / Cancel. */
     suspend fun confirm(message: String): Boolean = suspendCancellableCoroutine { cont ->
-        overlay.askConfirm(message) { ok -> if (cont.isActive) cont.resume(ok) }
-        cont.invokeOnCancellation { overlay.dismissConfirm() }
+        val done: (Boolean) -> Unit = { ok ->
+            confirmCallback = null
+            if (purpose == Purpose.CONFIRM) stopRecognizer()
+            if (cont.isActive) cont.resume(ok)
+        }
+        confirmCallback = done
+        confirmTries = 0
+        overlay.askConfirm("$message\n🎙 Sabihin: \"go send it\" o \"cancel\"") { ok -> done(ok) }
+        vibrate()
+        stopRecognizer()
+        purpose = Purpose.CONFIRM
+        voiceAttempt = 0
+        overlay.layer.postDelayed({ if (confirmCallback != null) listenOnce() }, 250)
+        cont.invokeOnCancellation { confirmCallback = null; overlay.dismissConfirm(); stopRecognizer() }
     }
 
     // ---------------- Primitive actions ----------------

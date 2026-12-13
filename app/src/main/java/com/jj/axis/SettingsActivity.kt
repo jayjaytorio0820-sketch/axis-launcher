@@ -137,9 +137,17 @@ class SettingsActivity : Activity() {
         })
         col.addView(note("Manual: Google app → profile → Settings → Voice → Offline speech recognition → English (US) → Download."))
 
+        col.addView(header("PAANO TATAWAGIN SI AXIS"))
+        col.addView(note("Laging puwede ang long-press sa core o tap sa ◉ bubble. I-on ito para hands-free."))
+        col.addView(switch("\"Hey Axis\" (hands-free, habang naka-on ang screen)", prefs.wakeWord) {
+            prefs.wakeWord = it
+            AxisAccessibilityService.instance?.refreshWake()
+        })
+        col.addView(note("Tip: i-download muna ang English offline voice sa itaas para mas mabilis at tipid sa data ang \"Hey Axis\". Gumagamit ito ng mic at kaunting battery."))
+
         col.addView(header("4 · AGENT"))
-        col.addView(switch("Confirm muna bago mag-send/post", prefs.confirmSend) { prefs.confirmSend = it })
-        col.addView(switch("Sumagot gamit ang boses", prefs.speakReplies) { prefs.speakReplies = it })
+        col.addView(switch("Confirm muna bago mag-send/post (sabihin \"go send it\")", prefs.confirmSend) { prefs.confirmSend = it })
+        col.addView(switch("Magsalita kapag pinabasa o tinanong (hal. \"read the message\", \"what time is it\")", prefs.speakReplies) { prefs.speakReplies = it })
         col.addView(switch("Floating mic bubble sa ibang apps", prefs.showBubble) {
             prefs.showBubble = it
             AxisAccessibilityService.instance?.refreshBubble()

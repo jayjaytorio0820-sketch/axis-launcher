@@ -17,6 +17,7 @@ class Gemini(
     private val onModelChanged: (String) -> Unit = {}
 ) {
     private var discovered = false
+    private var useThinkingLevel = true
     private val queue = ArrayDeque<String>()
 
     /** Ask Google which models this key can use right now (so retired names never break Axis). */
@@ -47,14 +48,19 @@ class Gemini(
 
     suspend fun askJson(system: String, user: String): JSONObject = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) throw GeminiException("Walang Gemini API key. Ilagay mo sa Axis Settings.")
-        val body = JSONObject().apply {
+        fun body() = JSONObject().apply {
             put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
             put("contents", JSONArray().put(
                 JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", user)))
             ))
             val gen = JSONObject()
-                .put("temperature", 0.2)
+                .put("temperature", 0.1)
+                .put("maxOutputTokens", 400)
                 .put("responseMimeType", "application/json")
+            // Gemini 3.x: keep thinking minimal for speed
+            if (useThinkingLevel && Regex("gemini-[3-9]").containsMatchIn(model)) {
+                gen.put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal"))
+            }
             put("generationConfig", gen)
         }.toString()
 
@@ -71,7 +77,7 @@ class Gemini(
                 c.doOutput = true
                 c.setRequestProperty("Content-Type", "application/json")
                 c.setRequestProperty("x-goog-api-key", apiKey)
-                c.outputStream.use { it.write(body.toByteArray()) }
+                c.outputStream.use { it.write(body().toByteArray()) }
                 val code = c.responseCode
                 val text = (if (code in 200..299) c.inputStream else c.errorStream)
                     ?.bufferedReader()?.use { it.readText() } ?: ""
@@ -80,6 +86,9 @@ class Gemini(
                     return@withContext parse(text)
                 }
                 lastErr = "HTTP $code ($model): ${errMsg(text).take(220)}"
+                if (code == 400 && useThinkingLevel && text.contains("think", true)) {
+                    useThinkingLevel = false; return@repeat   // this model doesn't take thinkingLevel: retry without
+                }
                 val modelProblem = code == 404 || (code == 400 && text.contains("model", true))
                 if (modelProblem && !discovered) {
                     discovered = true
@@ -95,7 +104,7 @@ class Gemini(
                     throw GeminiException(lastErr)
                 }
             } finally {
-                c.disconnect()
+                // no disconnect(): the connection stays warm for the next step
             }
         }
         throw GeminiException("Hindi makakonekta kay Gemini. $lastErr")

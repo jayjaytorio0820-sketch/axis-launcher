@@ -52,8 +52,11 @@ class MainActivity : Activity(), GraphView.Listener {
             orientation = LinearLayout.VERTICAL
             setPadding((22 * d).toInt(), (44 * d).toInt(), (22 * d).toInt(), 0)
         }
-        clock = TextView(this).apply { setTextColor(Color.WHITE); textSize = 40f; typeface = Typeface.create("sans-serif-light", Typeface.NORMAL) }
-        greet = TextView(this).apply { setTextColor(0xFF9FB4D9.toInt()); textSize = 15f }
+        clock = TextView(this).apply {
+            setTextColor(Color.WHITE); textSize = 58f; typeface = Typeface.create("sans-serif-thin", Typeface.NORMAL)
+            letterSpacing = -0.02f; setShadowLayer(18f, 0f, 0f, 0x885AB0FF.toInt())
+        }
+        greet = TextView(this).apply { setTextColor(0xFFB8C8E8.toInt()); textSize = 14f; letterSpacing = 0.04f; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
         top.addView(clock); top.addView(greet)
         root.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
@@ -76,12 +79,19 @@ class MainActivity : Activity(), GraphView.Listener {
             setOnClickListener { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }
         }
         status = TextView(this).apply {
-            setTextColor(0xFF9FB4D9.toInt()); textSize = 13f; gravity = Gravity.CENTER
+            setTextColor(0xFFD6E2F7.toInt()); textSize = 13f; gravity = Gravity.CENTER
             maxLines = 2; ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, (10 * d).toInt(), 0, 0)
-            text = "Long-press ang AXIS para mag-utos gamit ang boses · Tap para mag-type"
+            setPadding((18 * d).toInt(), (11 * d).toInt(), (18 * d).toInt(), (11 * d).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 22 * d
+                setColor(0x661A2540)
+                setStroke((1 * d).toInt(), 0x445AB0FF)
+            }
+            text = if (Prefs(this@MainActivity).wakeWord) "Sabihin \"Hey Axis\" · o long-press ang core" else "Long-press ang core para mag-utos · Tap para mag-type"
         }
-        bottom.addView(setup); bottom.addView(status)
+        bottom.addView(setup)
+        bottom.addView(View(this), LinearLayout.LayoutParams(1, (10 * d).toInt()))
+        bottom.addView(status)
         root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
         setContentView(root)

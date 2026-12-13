@@ -54,10 +54,15 @@ class GraphView(ctx: Context) : View(ctx) {
     var agentBusy = false
 
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1f * d }
+    private val bgPaint = Paint()
+    private val star = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val stars = List(90) { floatArrayOf(Random.nextFloat(), Random.nextFloat(), Random.nextFloat() * 6.28f, 0.4f + Random.nextFloat()) }
+    private var tGlobal = 0f
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 10f * d }
-    private val hubLabel = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 12f * d; typeface = Typeface.DEFAULT_BOLD }
+    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 10f * d; setShadowLayer(4f, 0f, 0f, Color.BLACK) }
+    private val hubLabel = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 12f * d; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); letterSpacing = 0.08f; setShadowLayer(6f, 0f, 0f, Color.BLACK) }
     private val coreText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 11f * d; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER }
 
     fun setApps(apps: List<AppEntry>) {
@@ -134,6 +139,16 @@ class GraphView(ctx: Context) : View(ctx) {
         val cy = height * 0.47f
         val radius = min(width, height) * 0.42f * zoom
         rotY += if (agentBusy) spin * 4 else spin
+        tGlobal += 0.016f
+
+        // deep-space background: radial vignette + twinkling stars
+        bgPaint.shader = RadialGradient(cx, cy, max(width, height) * 0.75f,
+            intArrayOf(0xFF0B1630.toInt(), 0xFF070B18.toInt(), 0xFF020308.toInt()), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+        for (st in stars) {
+            star.alpha = (40 + 90 * (0.5f + 0.5f * sin(tGlobal * st[3] * 2 + st[2]))).toInt()
+            canvas.drawCircle(st[0] * width, st[1] * height, 0.9f * d, star)
+        }
         if (pulse > 0f) pulse += 0.05f
 
         for (n in dust) project(n, cx, cy, radius)
@@ -172,8 +187,11 @@ class GraphView(ctx: Context) : View(ctx) {
         }
         // hubs
         for (h in hubs) {
+            val hr = h.r * d * h.ss
+            glow.shader = RadialGradient(h.sx, h.sy, hr * 4, intArrayOf((h.color and 0x00FFFFFF) or 0x66000000, h.color and 0x00FFFFFF), null, Shader.TileMode.CLAMP)
+            canvas.drawCircle(h.sx, h.sy, hr * 4, glow)
             dot.color = h.color
-            canvas.drawCircle(h.sx, h.sy, h.r * d * h.ss, dot)
+            canvas.drawCircle(h.sx, h.sy, hr, dot)
             hubLabel.color = h.color
             hubLabel.alpha = (120 + 135 * (h.sz + 1) / 2).toInt().coerceIn(0, 255)
             canvas.drawText(h.label ?: "", h.sx + 10 * d, h.sy - 8 * d, hubLabel)
@@ -183,9 +201,19 @@ class GraphView(ctx: Context) : View(ctx) {
         val coreR = (16 + 8 * beat) * d
         glow.shader = RadialGradient(cx, cy, coreR * 3.2f, intArrayOf(0x995AB0FF.toInt(), 0x005AB0FF), null, Shader.TileMode.CLAMP)
         canvas.drawCircle(cx, cy, coreR * 3.2f, glow)
-        dot.color = 0xFF5AB0FF.toInt(); dot.alpha = 255
+        // orbit rings around the core
+        for (i in 0 until 3) {
+            ring.strokeWidth = (1.2f - i * 0.3f) * d
+            ring.color = 0xFF5AB0FF.toInt(); ring.alpha = 140 - i * 40
+            val rr = coreR * (1.7f + i * 0.55f)
+            val start = (tGlobal * (60 + i * 35) * (if (i % 2 == 0) 1 else -1)) % 360
+            canvas.drawArc(cx - rr, cy - rr, cx + rr, cy + rr, start, 250f - i * 60, false, ring)
+        }
+        dot.shader = RadialGradient(cx - coreR * 0.3f, cy - coreR * 0.3f, coreR * 1.2f,
+            intArrayOf(0xFFCFE9FF.toInt(), 0xFF5AB0FF.toInt(), 0xFF1D4FB8.toInt()), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
         canvas.drawCircle(cx, cy, coreR, dot)
-        canvas.drawText("AXIS", cx, cy + coreR + 16 * d, coreText)
+        dot.shader = null
+        canvas.drawText("A X I S", cx, cy + coreR * 2.9f + 14 * d, coreText)
 
         if (running) postInvalidateOnAnimation()
     }
