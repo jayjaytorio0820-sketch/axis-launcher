@@ -76,7 +76,7 @@ class SettingsActivity : Activity() {
         col.addView(header("2 · GEMINI"))
         col.addView(note("Kumuha ng libreng API key sa aistudio.google.com → Get API key."))
         val key = field(prefs.apiKey, "Gemini API key", secret = true)
-        val model = field(prefs.model, "Model (default: gemini-2.5-flash)")
+        val model = field(prefs.model, "Model (default: gemini-3.5-flash-lite)")
         col.addView(key); col.addView(model)
 
         col.addView(header("3 · IKAW"))

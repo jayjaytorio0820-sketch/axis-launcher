@@ -10,8 +10,17 @@ class Prefs(ctx: Context) {
         set(v) = sp.edit().putString("apiKey", v.trim()).apply()
 
     var model: String
-        get() = sp.getString("model", "gemini-2.5-flash") ?: "gemini-2.5-flash"
-        set(v) = sp.edit().putString("model", v.trim().ifEmpty { "gemini-2.5-flash" }).apply()
+        get() {
+            val m = sp.getString("model", DEFAULT_MODEL) ?: DEFAULT_MODEL
+            // gemini-2.5-flash / 2.5-pro were retired for new users (Dec 2026)
+            return if (m == "gemini-2.5-flash" || m == "gemini-2.5-pro" || m.isBlank()) DEFAULT_MODEL else m
+        }
+        set(v) = sp.edit().putString("model", v.trim().ifEmpty { DEFAULT_MODEL }).apply()
+
+    companion object {
+        const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
+        val FALLBACK_MODELS = listOf("gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash-lite")
+    }
 
     var userName: String
         get() = sp.getString("userName", "JJ") ?: "JJ"

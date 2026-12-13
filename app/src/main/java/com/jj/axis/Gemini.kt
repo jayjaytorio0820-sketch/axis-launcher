@@ -11,7 +11,7 @@ import java.net.URL
 class GeminiException(msg: String) : Exception(msg)
 
 /** Minimal Gemini REST client (no extra libraries). Returns the model's JSON reply. */
-class Gemini(private val apiKey: String, private val model: String) {
+class Gemini(private val apiKey: String, private var model: String) {
 
     suspend fun askJson(system: String, user: String): JSONObject = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) throw GeminiException("Walang Gemini API key. Ilagay mo sa Axis Settings.")
@@ -23,14 +23,13 @@ class Gemini(private val apiKey: String, private val model: String) {
             val gen = JSONObject()
                 .put("temperature", 0.2)
                 .put("responseMimeType", "application/json")
-            if (model.contains("2.5-flash")) {
-                gen.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-            }
             put("generationConfig", gen)
         }.toString()
 
         var lastErr = ""
-        repeat(4) { attempt ->
+        val tried = mutableSetOf<String>()
+        repeat(6) { attempt ->
+            tried.add(model)
             val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
             val c = url.openConnection() as HttpURLConnection
             try {
@@ -48,7 +47,10 @@ class Gemini(private val apiKey: String, private val model: String) {
                     return@withContext parse(text)
                 }
                 lastErr = "HTTP $code: ${text.take(300)}"
-                if (code == 429 || code >= 500) {
+                val next = Prefs.FALLBACK_MODELS.firstOrNull { it !in tried }
+                if ((code == 404 || (code == 400 && text.contains("model", true))) && next != null) {
+                    model = next   // model retired or unknown -> try the next one
+                } else if (code == 429 || code >= 500) {
                     delay(4000L * (attempt + 1))
                 } else {
                     throw GeminiException(lastErr)
