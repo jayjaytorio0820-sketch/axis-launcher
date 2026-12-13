@@ -242,6 +242,26 @@ class AxisAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** Sets an exact alarm in the phone's Clock app without tapping through its screens. */
+    fun setAlarm(hour: Int, minute: Int, label: String?): Boolean {
+        val i = Intent(android.provider.AlarmClock.ACTION_SET_ALARM)
+            .putExtra(android.provider.AlarmClock.EXTRA_HOUR, hour)
+            .putExtra(android.provider.AlarmClock.EXTRA_MINUTES, minute)
+            .putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (!label.isNullOrBlank()) i.putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, label)
+        return try { startActivity(i); true } catch (e: Exception) { false }
+    }
+
+    fun setTimer(seconds: Int, label: String?): Boolean {
+        val i = Intent(android.provider.AlarmClock.ACTION_SET_TIMER)
+            .putExtra(android.provider.AlarmClock.EXTRA_LENGTH, seconds)
+            .putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (!label.isNullOrBlank()) i.putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, label)
+        return try { startActivity(i); true } catch (e: Exception) { false }
+    }
+
     fun openSee() {
         startActivity(Intent(this, SeeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
     }

@@ -202,6 +202,26 @@ Mga patakaran:
         val rest = parts.drop(1).joinToString(" at ")
         val lower = first.lowercase()
 
+        // ---- alarm & timer (exact, instant, offline) ----
+        if (Regex("(?i)(alarm|gisingin|gising(in)? mo|wake me|i-?alarm|pa-?alarm)").containsMatchIn(first)) {
+            val c = TimeParse.parse(first)
+            if (c != null) {
+                val label = Regex("(?i)(?:para sa|for|label)\\s+(.+)$").find(first)?.groupValues?.get(1)
+                if (svc.setAlarm(c.hour, c.minute, label)) {
+                    history.add("alarm ${TimeParse.format(c)}"); answer = "Naka-set ang alarm sa ${TimeParse.format(c)}."
+                    return rest.ifBlank { null }
+                }
+            } else { answer = "Anong oras ang alarm? Hal. \"alarm 5:15 AM\"."; return null }
+        }
+        if (Regex("(?i)(timer|i-?time mo)").containsMatchIn(first)) {
+            val secs = TimeParse.parseDuration(first)
+            if (secs != null && svc.setTimer(secs, null)) {
+                val mins = secs / 60; val sec = secs % 60
+                history.add("timer $secs"); answer = "Naka-set ang timer: ${if (mins > 0) "$mins min " else ""}${if (sec > 0) "$sec sec" else ""}".trim()
+                return rest.ifBlank { null }
+            }
+        }
+
         // ---- flashlight (instant, offline) ----
         if (Regex("(?i)(flash ?light|flashlight|torch|ilaw ng phone|ilaw ng cellphone)").containsMatchIn(first)) {
             val off = Regex("(?i)\\b(off|patayin|i-?off|isara|turn off|patay)\\b").containsMatchIn(first)
