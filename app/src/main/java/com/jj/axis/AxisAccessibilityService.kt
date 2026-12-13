@@ -59,7 +59,24 @@ class AxisAccessibilityService : AccessibilityService() {
         toast("Axis agent: handa na")
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    @Volatile private var lastEventAt = 0L
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // ignore our own overlay windows
+        if (event?.packageName?.toString() == packageName) return
+        lastEventAt = android.os.SystemClock.uptimeMillis()
+    }
+
+    /** Wait until the screen has been quiet for [quietMs] (min [minMs], max [maxMs]). Much faster than fixed delays. */
+    suspend fun waitForIdle(minMs: Long, quietMs: Long, maxMs: Long) {
+        val start = android.os.SystemClock.uptimeMillis()
+        delay(minMs)
+        while (true) {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastEventAt >= quietMs || now - start >= maxMs) return
+            delay(50)
+        }
+    }
     override fun onInterrupt() {}
 
     override fun onDestroy() {

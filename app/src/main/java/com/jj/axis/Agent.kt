@@ -1,6 +1,7 @@
 package com.jj.axis
 
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.net.URLEncoder
 
@@ -26,8 +27,10 @@ class Agent(private val svc: AxisAccessibilityService) {
     private val system = """
 Ikaw si Axis, isang AI agent na kumokontrol sa Android phone ni ${'$'}USER gamit ang accessibility.
 Bawat hakbang, bibigyan ka ng utos, ng mga nagawa na, at ng listahan ng mga elemento sa screen (may [numero]).
-Sumagot ng EKSAKTONG isang JSON object para sa SUSUNOD na isang aksyon lang:
+Sumagot ng EKSAKTONG isang JSON object. Puwedeng isang aksyon:
 {"thought":"maikling dahilan","action":"...", ...}
+o hanggang 4 na sunod-sunod na aksyon kung HINDI na kailangang makita ang bagong screen sa pagitan (hal. type tapos enter, o type tapos click ng Send na nakikita na):
+{"thought":"...","actions":[{"action":"type","id":5,"text":"hello"},{"action":"click","id":9}]}
 
 Mga action:
 - {"action":"open_app","app":"pangalan ng app"}
@@ -44,7 +47,8 @@ Mga action:
 - {"action":"fail","say":"bakit hindi magawa"}
 
 Mga patakaran:
-- Isang aksyon lang bawat sagot. Gamitin lang ang mga [id] na nasa listahan ngayon.
+- Gamitin lang ang mga [id] na nasa listahan ngayon. Kapag magbabago ang screen (bubukas ng app/page), isang aksyon lang.
+- Maikli lang ang "thought" (wala pang 8 salita) para mabilis.
 - Para buksan ang app, gamitin ang open_app (hindi kailangang hanapin ang icon).
 - Para mag-message sa Messenger: buksan ang Messenger, i-click ang search, i-type ang pangalan, piliin ang tamang tao, i-type ang message sa message box, tapos i-click ang Send.
 - Kung "i-play" ang unang video, i-click ang unang resulta na video (hindi ad, hindi Shorts kung hindi hiniling).
@@ -52,70 +56,139 @@ Mga patakaran:
 - Huwag gumalaw sa banking, payment o password screens. Huwag mag-imbento ng message na hindi sinabi ng user.
 """.trimIndent()
 
+    // ---------- FAST PATH: simple commands run instantly, no AI call ----------
+    private val openRx = Regex("^(?:paki ?)?(?:buksan|buksan mo|i-?open|open|bukas|launch|patakbuhin)(?: mo)?(?: na)?(?: ang| yung| ung| si| the)?\\s+(.+)$", RegexOption.IGNORE_CASE)
+    private val closeRx = Regex("^(?:paki ?)?(?:isara|isara mo|i-?close|close)(?: mo)?(?: na)?(?: ang| yung| ung| the)?(?:\\s+.*)?$", RegexOption.IGNORE_CASE)
+    private val ytRx = Regex("(?:i-?search|hanapin|search)(?: mo)?(?: ang| yung| ung| for)?\\s+(.+?)(?:\\s+(?:sa|on)\\s+youtube)?$", RegexOption.IGNORE_CASE)
+    private val splitRx = Regex("\\s+(?:at|tapos|then|and|pagkatapos)\\s+|,\\s*", RegexOption.IGNORE_CASE)
+
+    /** Returns the remaining part of the command for the AI, or null if fully handled. */
+    private suspend fun fastPath(command: String): String? {
+        val parts = command.trim().split(splitRx).map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return command
+        val first = parts[0]
+        val rest = parts.drop(1).joinToString(" at ")
+        val lower = first.lowercase()
+
+        if (lower in listOf("back", "bumalik", "balik")) { svc.back(); history.add("back"); return rest.ifBlank { null } }
+        if (lower in listOf("home", "umuwi", "sa home")) { svc.home(); history.add("home"); return rest.ifBlank { null } }
+        if (closeRx.matches(first)) {
+            layer.status = "Axis: isinasara ang app"
+            svc.closeCurrentApp(); history.add("close_app -> isinara"); return rest.ifBlank { null }
+        }
+        // "i-search sa YouTube ang X" / "search X on youtube"
+        if (lower.contains("youtube") && ytRx.containsMatchIn(first.replace(Regex("(?i)sa youtube|on youtube|youtube"), " youtube").trim())) {
+            val q = ytRx.find(first)?.groupValues?.get(1)?.replace(Regex("(?i)\\b(sa|on)? ?youtube\\b"), "")?.trim()
+            if (!q.isNullOrBlank()) {
+                act("youtube_search", JSONObject().put("query", q), emptyList())
+                history.add("youtube_search $q -> tapos na")
+                return rest.ifBlank { null }
+            }
+        }
+        openRx.find(first)?.let { m ->
+            val name = m.groupValues[1].replace(Regex("(?i)\\s+app$"), "").trim()
+            val n = name.lowercase()
+            val app = AppRepo.find(name)?.takeIf { a ->
+                val l = a.label.lowercase()
+                // only when the whole phrase IS the app name (not "chat ni Con sa Messenger")
+                n == l || l.startsWith(n) || (n.startsWith(l) && n.length <= l.length + 4)
+            }
+            if (app != null) {
+                // "buksan ang youtube at i-search X" -> open via search directly
+                if (app.pkg == "com.google.android.youtube" && parts.size > 1) {
+                    val q = ytRx.find(parts[1])?.groupValues?.get(1)
+                    if (!q.isNullOrBlank()) {
+                        act("youtube_search", JSONObject().put("query", q.trim()), emptyList())
+                        history.add("youtube_search $q -> tapos na (nasa results na)")
+                        return parts.drop(2).joinToString(" at ").ifBlank { null }
+                    }
+                }
+                act("open_app", JSONObject().put("app", app.label), emptyList())
+                history.add("open_app ${app.label} -> nabuksan")
+                return rest.ifBlank { null }
+            }
+        }
+        return command
+    }
+
     suspend fun run(command: String): String {
         val prefs = svc.prefs
         val gemini = Gemini(prefs.apiKey, prefs.model) { m -> prefs.model = m }
         val sys = system.replace("\$USER", prefs.userName)
-        val apps = AppRepo.apps.joinToString(", ") { it.label }.take(2500)
+        val apps = AppRepo.apps.joinToString(", ") { it.label }.take(2000)
         val (sw, sh) = svc.screenSize()
 
         layer.reader.visible = true
         layer.planner.visible = true
         layer.clicker.visible = true
 
-        for (step in 1..25) {
-            delay(if (step == 1) 150 else 700)
+        // 1) Instant local handling for simple parts
+        val remaining = fastPath(command) ?: return "Tapos na."
+        val handledLocally = history.isNotEmpty()
 
-            // ----- Reader scans the screen -----
+        for (step in 1..25) {
+            // 2) Smart wait: continue as soon as the screen stops changing
+            svc.waitForIdle(minMs = if (step == 1 && !handledLocally) 60 else 200, quietMs = 280, maxMs = 1800)
+
             val pkg = svc.currentPackage()
             if (blockedPkgs.any { pkg.lowercase().contains(it) } && pkg != svc.packageName) {
                 return "Hindi ako gagalaw sa banking o payment app. Ikaw na ang bahala dito."
             }
             val els = svc.readScreen()
-            layer.status = "Reader: binabasa ang screen…"
-            layer.reader.bubble = "${els.size} elements"
-            scanAnimation(els)
-
-            // ----- Planner decides -----
             layer.status = "Planner: nag-iisip…"
+            layer.reader.bubble = "${els.size} elements"
             layer.planner.bubble = "nag-iisip…"
+            // 3) Reader animates WHILE the Planner thinks (no waiting on animation)
+            val scan = svc.scope.launch { scanAnimation(els) }
+
             val prompt = buildString {
                 append("UTOS: ").append(command).append('\n')
+                if (remaining != command) append("NATITIRANG GAGAWIN: ").append(remaining).append('\n')
                 append("SCREEN: ").append(sw).append('x').append(sh).append(", app ngayon: ").append(pkg).append('\n')
-                append("MGA APP NA NAKA-INSTALL: ").append(apps).append('\n')
+                // app list only when it may be needed (saves tokens = faster)
+                if (step == 1 || history.lastOrNull()?.contains("hindi makita ang app") == true) {
+                    append("MGA APP: ").append(apps).append('\n')
+                }
                 append("MGA NAGAWA NA:\n")
-                if (history.isEmpty()) append("(wala pa)\n") else history.takeLast(12).forEachIndexed { i, h -> append(i + 1).append(". ").append(h).append('\n') }
+                if (history.isEmpty()) append("(wala pa)\n") else history.takeLast(10).forEachIndexed { i, h -> append(i + 1).append(". ").append(h).append('\n') }
                 append("ELEMENTO SA SCREEN:\n").append(ScreenReader.describe(els))
             }
-            val reply: JSONObject = gemini.askJson(sys, prompt)
-            val action = reply.optString("action")
-            val thought = reply.optString("thought")
-            layer.planner.bubble = thought.ifBlank { action }
+            val reply: JSONObject = try { gemini.askJson(sys, prompt) } finally { scan.cancel() }
+            layer.highlights = emptyList()
             layer.reader.bubble = null
+            layer.planner.bubble = reply.optString("thought").ifBlank { reply.optString("action") }
 
-            // ----- Axis acts -----
-            val note = act(action, reply, els)
-            history.add("$action ${reply.optString("app")}${reply.optString("query")}${reply.optString("text")} id=${reply.optInt("id", -1)} -> $note")
-            if (note.startsWith("DONE:")) return note.removePrefix("DONE:")
-            if (note.startsWith("STOP:")) return note.removePrefix("STOP:")
+            // 4) Several actions per AI call (e.g. type + send) = fewer round-trips
+            val actions = ArrayList<JSONObject>()
+            reply.optJSONArray("actions")?.let { arr -> for (i in 0 until minOf(arr.length(), 4)) arr.optJSONObject(i)?.let { actions.add(it) } }
+            if (actions.isEmpty()) actions.add(reply)
+            for ((i, a) in actions.withIndex()) {
+                val action = a.optString("action")
+                val note = act(action, a, els)
+                history.add("$action ${a.optString("app")}${a.optString("query")}${a.optString("text")} id=${a.optInt("id", -1)} -> $note")
+                if (note.startsWith("DONE:")) return note.removePrefix("DONE:")
+                if (note.startsWith("STOP:")) return note.removePrefix("STOP:")
+                if (note.startsWith("hindi") || note.startsWith("walang")) break
+                if (i < actions.size - 1) svc.waitForIdle(minMs = 120, quietMs = 220, maxMs = 1200)
+            }
         }
         return "Natapos ang 25 hakbang pero hindi ko pa nabuo ang utos. Subukan mong hatiin ang utos."
     }
 
     private suspend fun scanAnimation(els: List<UiElement>) {
-        val picks = els.filter { it.clickable || it.editable }.shuffled().take(5)
+        val picks = els.filter { it.clickable || it.editable }.shuffled().take(8)
         layer.highlights = els.take(40).map { it.bounds }
         for (e in picks) {
             layer.reader.tx = e.bounds.exactCenterX()
             layer.reader.ty = e.bounds.exactCenterY()
-            delay(110)
+            delay(180)
         }
     }
 
     private suspend fun moveClickerTo(x: Float, y: Float) {
         layer.clicker.tx = x
         layer.clicker.ty = y
-        delay(420)
+        delay(160)
     }
 
     private suspend fun act(action: String, r: JSONObject, els: List<UiElement>): String {
@@ -127,7 +200,7 @@ Mga patakaran:
                 layer.status = "Axis: binubuksan ang $name"
                 layer.clicker.bubble = "open $name"
                 val app = svc.openApp(name) ?: return "hindi makita ang app na '$name'"
-                delay(1200)
+                svc.waitForIdle(minMs = 350, quietMs = 300, maxMs = 2500)
                 return "nabuksan ang ${app.label}"
             }
             "youtube_search" -> {
@@ -135,12 +208,12 @@ Mga patakaran:
                 layer.status = "Axis: YouTube search \"$q\""
                 val url = "https://www.youtube.com/results?search_query=" + URLEncoder.encode(q, "UTF-8")
                 svc.openUrl(url, "com.google.android.youtube")
-                delay(2200)
+                svc.waitForIdle(minMs = 600, quietMs = 350, maxMs = 3000)
                 return "nag-search sa YouTube ng '$q'"
             }
             "open_url" -> {
                 svc.openUrl(r.optString("url"))
-                delay(1800)
+                svc.waitForIdle(minMs = 500, quietMs = 350, maxMs = 3000)
                 return "binuksan ang link"
             }
             "click" -> {
@@ -197,7 +270,7 @@ Mga patakaran:
                 svc.closeCurrentApp()
                 return "isinara ang app"
             }
-            "wait" -> { delay(1500); return "naghintay" }
+            "wait" -> { svc.waitForIdle(minMs = 500, quietMs = 400, maxMs = 2500); return "naghintay" }
             "done" -> return "DONE:" + r.optString("say", "Tapos na.")
             "fail" -> return "STOP:" + r.optString("say", "Hindi ko ito magawa.")
             else -> return "hindi kilalang action '$action'"
