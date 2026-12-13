@@ -37,11 +37,22 @@ class Prefs(ctx: Context) {
     /** "Hey Axis" was removed: push-to-talk only. */
     val wakeWord: Boolean get() = false
 
+    /** Your fixes for words the voice often gets wrong: one per line, "mali = tama". */
+    var corrections: String
+        get() = sp.getString("corrections", "") ?: ""
+        set(v) = sp.edit().putString("corrections", v).apply()
+
+    /** true = Gemini listens to your recording (best for Taglish); false = Google speech (faster). */
+    var geminiVoice: Boolean
+        get() = sp.getBoolean("geminiVoice", true)
+        set(v) = sp.edit().putBoolean("geminiVoice", v).apply()
+
     var showBubble: Boolean
         get() = sp.getBoolean("showBubble", true)
         set(v) = sp.edit().putBoolean("showBubble", v).apply()
 
     var language: String
-        get() = sp.getString("language", "fil-PH") ?: "fil-PH"
+        // en-PH understands Filipino-accented English and Taglish better than fil-PH
+        get() = (sp.getString("language", "en-PH") ?: "en-PH").let { if (it == "fil-PH") "en-PH" else it }
         set(v) = sp.edit().putString("language", v).apply()
 }

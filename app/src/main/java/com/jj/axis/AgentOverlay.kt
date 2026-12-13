@@ -49,6 +49,7 @@ class CursorLayer(ctx: Context) : View(ctx) {
     var caption: String = ""
     var status: String = ""
     var active = false
+    var level = 0f   // live mic level 0..1 while recording
 
     private val d = resources.displayMetrics.density
     private val arrow = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -188,7 +189,8 @@ class CursorLayer(ctx: Context) : View(ctx) {
         // little waveform while active
         if (active) {
             for (i in 0 until 5) {
-                val amp = (abs(sin(t * 6f + i)) * 14 + 4) * d
+                val live = if (level > 0.01f) level * (0.6f + 0.4f * abs(sin(t * 9f + i * 1.3f))) * 22 else abs(sin(t * 6f + i)) * 14
+                val amp = (live + 4) * d
                 val x = r.left + 18 * d + i * 6 * d
                 capStatus.strokeWidth = 3 * d
                 canvas.drawLine(x, r.centerY() - amp / 2, x, r.centerY() + amp / 2, capStatus)

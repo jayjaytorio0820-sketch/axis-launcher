@@ -53,6 +53,7 @@ class AxisAccessibilityService : AccessibilityService() {
         instance = this
         prefs = Prefs(this)
         Store.init(this)
+        Vocab.init(prefs)
         overlay = AgentOverlay(this, { onBubbleTap() }, { startPtt() }, { endPtt() })
         if (AppRepo.apps.isEmpty()) AppRepo.load(this)
         if (prefs.showBubble) overlay.showBubble()
@@ -205,22 +206,78 @@ class AxisAccessibilityService : AccessibilityService() {
     private var pttReleased = false
 
     /** Hold = mic on. Nothing around you is heard unless you're holding. */
+    private var recorder: PttRecorder? = null
+
     fun startPtt() {
         if (isRunning) stopAgent("Itinigil ang naunang utos.")
+        tts?.stop()
+        overlay.dismissAnswer()
         ptt = true
         pttReleased = false
+        // Best path: record from the very first moment, Gemini understands it (Taglish-friendly)
+        if (prefs.geminiVoice && prefs.apiKey.isNotBlank() && isOnline() &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            val r = PttRecorder { lvl -> overlay.layer.post { overlay.layer.level = lvl } }
+            if (r.start()) {
+                recorder = r
+                overlay.showLayer()
+                overlay.layer.active = true
+                overlay.layer.caption = ""
+                overlay.layer.status = "🎙 Magsalita na… (bitawan kapag tapos)"
+                overlay.setBubbleListening(true, false)
+                statusListener?.invoke("Nakikinig…")
+                vibrate()
+                // if Android gives us silence (mic blocked in background), switch to Google speech
+                overlay.layer.postDelayed({
+                    val cur = recorder
+                    if (cur === r && cur.peak == 0 && ptt) {
+                        cur.cancel(); recorder = null
+                        startListening()
+                    }
+                }, 700)
+                return
+            }
+        }
         startListening()
-        overlay.layer.status = "🎙 Nakikinig habang naka-hold…"
+        overlay.layer.status = "🎙 Sandali… (hintayin ang vibrate)"
     }
 
     /** Release = mic off; whatever you said becomes the command. */
     fun endPtt() {
         if (!ptt) return
         pttReleased = true
+        val r = recorder
+        if (r != null) {
+            recorder = null; ptt = false
+            val wav = r.stop()
+            overlay.setBubbleListening(false, false)
+            overlay.layer.level = 0f
+            if (wav == null || r.peak < 400) { finishIdle("Wala akong narinig. I-hold habang nagsasalita."); return }
+            overlay.layer.status = "🧠 Iniintindi ang sinabi mo…"
+            scope.launch {
+                val text = try { transcribe(wav) } catch (e: Exception) { overlay.layer.caption = "❌ ${e.message}"; "" }
+                if (text.isBlank()) finishIdle("Hindi ko naintindihan. Subukan ulit, mas malapit sa mic.")
+                else runCommand(Vocab.fix(text))
+            }
+            return
+        }
         if (listening && purpose == Purpose.COMMAND) {
             overlay.layer.status = "Pinoproseso…"
             try { recognizer?.stopListening() } catch (_: Exception) {}
         }
+    }
+
+    /** Gemini listens to the recording and writes exactly what you said. */
+    private suspend fun transcribe(wav: ByteArray): String {
+        val names = (AppRepo.apps.map { it.label } + Store.routines().map { it.name } + Vocab.corrections().values).distinct().take(120)
+        val r = Gemini(prefs.apiKey, prefs.model) { m -> prefs.model = m }.askJson(
+            "You transcribe a short voice command spoken to a phone assistant named Axis by ${prefs.userName}, a Filipino. " +
+                "The speech may be English, Filipino or Taglish. Write exactly what was said, in the words and language used. " +
+                "Spell app names and English words correctly (known apps and names: ${names.joinToString(", ")}). " +
+                "If nothing intelligible was said, return an empty string. Reply JSON: {\"text\":\"...\"}",
+            "Transcribe this.", maxTokens = 300, audioWav = wav
+        )
+        return r.optString("text").trim()
     }
 
     // ---------------- Notifications (for "read the notification / message") ----------------
@@ -358,7 +415,9 @@ class AxisAccessibilityService : AccessibilityService() {
             overlay.setBubbleWake(true)
         }
         r.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onReadyForSpeech(params: Bundle?) {
+                if (p == Purpose.COMMAND) { overlay.layer.status = "🎙 Magsalita na…"; vibrate() }
+            }
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
@@ -370,7 +429,8 @@ class AxisAccessibilityService : AccessibilityService() {
             }
             override fun onResults(results: Bundle?) {
                 listening = false
-                val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim() ?: ""
+                val guesses = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf()
+                val text = Vocab.fix(Vocab.best(guesses.filterNotNull())).trim()
                 when (p) {
                     Purpose.COMMAND -> {
                         ptt = false
@@ -428,12 +488,16 @@ class AxisAccessibilityService : AccessibilityService() {
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
             if (offline || p == Purpose.WAKE) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            if (Build.VERSION.SDK_INT >= 33) putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, Vocab.biasStrings())
+            if (Build.VERSION.SDK_INT >= 34 && !offline) {
+                putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+                putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES, arrayListOf("en-PH", "fil-PH", "en-US"))
+            }
             if (p == Purpose.COMMAND && ptt) {
                 // push-to-talk: keep listening until you let go
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 15000L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 15000L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 15000L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L)
             } else if (p == Purpose.COMMAND) {
                 // give you time to finish your sentence before Axis jumps in
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)

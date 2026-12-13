@@ -31,6 +31,8 @@ class SettingsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
+        Store.init(this)
+        Vocab.init(prefs)
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((20 * d).toInt(), (40 * d).toInt(), (20 * d).toInt(), (40 * d).toInt())
@@ -98,7 +100,7 @@ class SettingsActivity : Activity() {
         col.addView(header("3 · IKAW"))
         val name = field(prefs.userName, "Pangalan mo (hal. JJ)")
         col.addView(name)
-        val lang = field(prefs.language, "Voice language (fil-PH o en-US)")
+        val lang = field(prefs.language, "Voice language para sa Google speech (en-PH, en-US)")
         col.addView(lang)
 
         col.addView(header("OFFLINE VOICE (English)"))
@@ -132,6 +134,14 @@ class SettingsActivity : Activity() {
             if (!ok) Toast.makeText(this, "Buksan: Google app → Settings → Voice → Offline speech recognition → English (US)", Toast.LENGTH_LONG).show()
         })
         col.addView(note("Manual: Google app → profile → Settings → Voice → Offline speech recognition → English (US) → Download."))
+
+        col.addView(header("BOSES"))
+        col.addView(switch("Gemini ang makikinig (mas tumpak sa Taglish at English words)", prefs.geminiVoice) { prefs.geminiVoice = it })
+        col.addView(note("Naka-on: nire-record ang boses mo mula sa pagpindot, kaya walang nawawalang salita. Naka-off o offline: Google speech."))
+        col.addView(note("Mga salitang madalas mamali ang dinig — isa bawat linya, \"mali = tama\" (hal. \"massenger = Messenger\"):"))
+        val fixes = field(prefs.corrections, "you tube = YouTube").apply { isSingleLine = false; minLines = 3 }
+        col.addView(fixes)
+        col.addView(button("I-save ang mga pagwawasto") { prefs.corrections = fixes.text.toString(); Toast.makeText(this, "Na-save", Toast.LENGTH_SHORT).show() })
 
         col.addView(header("PAANO MAG-UTOS"))
         col.addView(note("I-hold ang ◉ bubble (o ang core sa home) habang nagsasalita, bitawan kapag tapos. Sarado ang mic kapag hindi naka-hold. I-tap ang core para mag-type."))
