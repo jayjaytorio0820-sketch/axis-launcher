@@ -58,7 +58,7 @@ class AxisAccessibilityService : AccessibilityService() {
         overlay = AgentOverlay(this, { onBubbleTap() }, { startPtt() }, { endPtt() })
         if (AppRepo.apps.isEmpty()) AppRepo.load(this)
         if (prefs.showBubble) overlay.showBubble()
-        tts = TextToSpeech(this) { st -> ttsReady = st == TextToSpeech.SUCCESS }
+        initTts()
         registerScreen()
         toast("Axis agent: handa na")
         overlay.layer.postDelayed({ resumeWake() }, 1500)
@@ -324,7 +324,9 @@ class AxisAccessibilityService : AccessibilityService() {
         val names = (AppRepo.apps.map { it.label } + Store.routines().map { it.name } + Vocab.corrections().values).distinct().take(120)
         val r = Gemini(prefs.apiKey, prefs.model) { m -> prefs.model = m }.askJson(
             "You transcribe a short voice command spoken to a phone assistant named Axis by ${prefs.userName}, a Filipino. " +
-                "The speech may be English, Filipino or Taglish. Write exactly what was said, in the words and language used. " +
+                "The speech may be Tagalog/Filipino, English, or Taglish (mixed), with Filipino accent and colloquial words " +
+                "(e.g. paki-, pa-, nga, naman, lang, yung, i-chat mo si, pa-play). Write exactly what was said, in the same words and language — do NOT translate. " +
+                "Use standard Tagalog spelling (e.g. 'yung', 'buksan', 'i-message', 'pakisend'). " +
                 "Spell app names and English words correctly (known apps and names: ${names.joinToString(", ")}). " +
                 "If nothing intelligible was said, return an empty string. Reply JSON: {\"text\":\"...\"}",
             "Transcribe this.", maxTokens = 300, audioWav = wav
@@ -593,11 +595,56 @@ class AxisAccessibilityService : AccessibilityService() {
         } catch (_: Exception) {}
     }
 
+    // ---------------- Natural voice ----------------
+    private val googleTts = "com.google.android.tts"
+
+    fun initTts() {
+        tts?.shutdown()
+        val hasGoogle = try { packageManager.getPackageInfo(googleTts, 0); true } catch (e: Exception) { false }
+        val listener = TextToSpeech.OnInitListener { st ->
+            ttsReady = st == TextToSpeech.SUCCESS
+            if (ttsReady) { tts?.setSpeechRate(prefs.ttsRate); tts?.setPitch(1.0f) }
+        }
+        // the phone's default engine often sounds robotic; Google's voices are much more natural
+        tts = if (hasGoogle) TextToSpeech(this, listener, googleTts) else TextToSpeech(this, listener)
+    }
+
+    /** All good voices for Filipino and English, best quality first. */
+    fun availableVoices(): List<android.speech.tts.Voice> = try {
+        (tts?.voices ?: emptySet()).filter { v ->
+            val tag = v.locale.toLanguageTag().lowercase()
+            (tag.startsWith("fil") || tag.startsWith("tl") || tag.startsWith("en")) && !v.features.contains("notInstalled")
+        }.sortedWith(compareByDescending<android.speech.tts.Voice> { it.quality }.thenBy { it.isNetworkConnectionRequired }.thenBy { it.name })
+    } catch (e: Exception) { emptyList() }
+
+    private val tagalogRx = Regex("(?i)\\b(ang|ng|mga|sa|ko|mo|na|ay|po|hindi|wala|meron|ito|iyan|yung|kasi|naman|lang|nga|tapos|sige|oo|ikaw|ako|siya|kami|tayo|natin|namin)\\b")
+
+    private fun pickVoice(text: String): android.speech.tts.Voice? {
+        val all = availableVoices()
+        if (all.isEmpty()) return null
+        val taglish = tagalogRx.findAll(text).count() >= 2
+        val chosen = if (taglish) prefs.ttsVoiceFil else prefs.ttsVoiceEn
+        all.firstOrNull { it.name == chosen }?.let { return it }
+        val lang = if (taglish) listOf("fil", "tl") else listOf("en-ph", "en-us", "en-gb", "en")
+        for (l in lang) all.firstOrNull { it.locale.toLanguageTag().lowercase().startsWith(l) && !it.isNetworkConnectionRequired }?.let { return it }
+        for (l in lang) all.firstOrNull { it.locale.toLanguageTag().lowercase().startsWith(l) }?.let { return it }
+        return null
+    }
+
     /** Speaks only when you asked it to read or answer something. */
     fun speak(text: String) {
         if (!prefs.speakReplies || !ttsReady || text.isBlank()) return
         if (purpose == Purpose.WAKE && listening) stopRecognizer()
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "axis")
+        speakNow(text)
+    }
+
+    fun speakNow(text: String) {
+        val t = tts ?: return
+        pickVoice(text)?.let { try { t.voice = it } catch (_: Exception) {} }
+        t.setSpeechRate(prefs.ttsRate)
+        // read emojis/symbols less awkwardly
+        val clean = text.replace(Regex("[\\p{So}\\p{Cn}]"), " ").replace("•", ",").replace("→", ",")
+        t.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "axis")
     }
 
     // ---------------- Agent control ----------------

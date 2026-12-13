@@ -143,6 +143,38 @@ class SettingsActivity : Activity() {
         col.addView(fixes)
         col.addView(button("I-save ang mga pagwawasto") { prefs.corrections = fixes.text.toString(); Toast.makeText(this, "Na-save", Toast.LENGTH_SHORT).show() })
 
+        col.addView(header("BOSES NI AXIS (pagsasalita)"))
+        col.addView(note("Para hindi robot: gamitin ang Google voices. Kung kulang ang boses, i-install/i-update ang \"Speech Recognition & Synthesis from Google\" sa Play Store at i-download ang Filipino at English voice data."))
+        fun voicePicker(fil: Boolean) {
+            val svc = AxisAccessibilityService.instance
+            if (svc == null) { Toast.makeText(this, "I-on muna ang Axis Agent", Toast.LENGTH_SHORT).show(); return }
+            val list = svc.availableVoices().filter { v ->
+                val tag = v.locale.toLanguageTag().lowercase()
+                if (fil) tag.startsWith("fil") || tag.startsWith("tl") else tag.startsWith("en")
+            }
+            if (list.isEmpty()) {
+                Toast.makeText(this, if (fil) "Walang Filipino voice. I-download sa Google TTS settings." else "Walang English voice.", Toast.LENGTH_LONG).show()
+                try { startActivity(Intent("com.android.settings.TTS_SETTINGS")) } catch (_: Exception) {}
+                return
+            }
+            val labels = list.map { v ->
+                val q = when { v.quality >= 500 -> "★★★"; v.quality >= 400 -> "★★"; else -> "★" }
+                "$q ${v.locale.displayName} · ${v.name.substringAfterLast('-').take(10)}${if (v.isNetworkConnectionRequired) " (online)" else ""}"
+            }.toTypedArray()
+            android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle(if (fil) "Boses sa Tagalog/Taglish" else "Boses sa English")
+                .setItems(labels) { _, i ->
+                    if (fil) prefs.ttsVoiceFil = list[i].name else prefs.ttsVoiceEn = list[i].name
+                    svc.speakNow(if (fil) "Magandang gabi, ${prefs.userName}! Ako si Axis. Ano ang gagawin natin?" else "Hi ${prefs.userName}, I'm Axis. What should we do?")
+                }.show()
+        }
+        col.addView(button("Pumili ng boses sa Tagalog / Taglish") { voicePicker(true) })
+        col.addView(button("Pumili ng boses sa English") { voicePicker(false) })
+        col.addView(button("Bilis ng pagsasalita: normal / mabilis / mabagal") {
+            prefs.ttsRate = when { prefs.ttsRate < 1.0f -> 1.05f; prefs.ttsRate < 1.2f -> 1.25f; else -> 0.9f }
+            AxisAccessibilityService.instance?.speakNow("Ganito na ang bilis ng pagsasalita ko.")
+        })
+
         col.addView(header("PAANO MAG-UTOS"))
         col.addView(note("I-hold ang ◉ bubble (o ang core sa home) habang nagsasalita, bitawan kapag tapos. Sarado ang mic kapag hindi naka-hold. I-tap ang core para mag-type."))
 

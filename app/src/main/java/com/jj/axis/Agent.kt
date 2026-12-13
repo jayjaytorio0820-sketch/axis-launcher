@@ -43,6 +43,13 @@ class Agent(private val svc: AxisAccessibilityService) {
 
     private val system = """
 Ikaw si Axis, isang AI agent na kumokontrol sa Android phone ni ${'$'}USER gamit ang accessibility.
+Lubos mong naiintindihan ang Tagalog, Filipino, English at Taglish — kasama ang kolokyal at text-speak:
+"paki-", "pa-" (pabukas, pa-play, pakisend), "nga", "naman", "lang", "yung/ung/yng", "kay/si/ni", "mo/ko",
+"i-chat/i-PM/i-text/i-message mo si X" = mag-message kay X, "sabihin mo kay X na Y" = i-message si X ng Y,
+"patugtugin/pa-play" = i-play, "hanapin/pahanap" = i-search, "balik" = back, "taas/baba" = scroll up/down,
+"yung pula/yung nasa taas/yung pangalawa" = tukuyin gamit ang screenshot at posisyon.
+Unawain ang IBIG SABIHIN, hindi lang ang salita. Kung ang mensahe para sa ibang tao ay nasa Tagalog/Taglish, i-type ito nang eksakto (huwag isalin).
+Sumagot sa "say" gamit ang parehong wika na ginamit ni ${'$'}USER.
 Bawat hakbang, bibigyan ka ng utos, ng mga nagawa na, at ng listahan ng mga elemento sa screen (may [numero]).
 Sumagot ng EKSAKTONG isang JSON object. Puwedeng isang aksyon:
 {"thought":"maikling dahilan","action":"...", ...}
@@ -79,22 +86,22 @@ Mga patakaran:
 """.trimIndent()
 
     // ---------- FAST PATH: simple commands run instantly, no AI call ----------
-    private val openRx = Regex("^(?:paki ?)?(?:buksan|buksan mo|i-?open|open|bukas|launch|patakbuhin)(?: mo)?(?: na)?(?: ang| yung| ung| si| the)?\\s+(.+)$", RegexOption.IGNORE_CASE)
-    private val closeRx = Regex("^(?:paki ?)?(?:isara|isara mo|i-?close|close)(?: mo)?(?: na)?(?: ang| yung| ung| the)?(?:\\s+.*)?$", RegexOption.IGNORE_CASE)
-    private val ytRx = Regex("(?:i-?search|hanapin|search)(?: mo)?(?: ang| yung| ung| for)?\\s+(.+?)(?:\\s+(?:sa|on)\\s+youtube)?$", RegexOption.IGNORE_CASE)
-    private val splitRx = Regex("\\s+(?:at|tapos|then|and|pagkatapos)\\s+|,\\s*", RegexOption.IGNORE_CASE)
+    private val openRx = Regex("^(?:axis,?\\s*)?(?:paki-?|pa-?)?(?:buksan|buksan mo|bukas|bukas mo|i-?open|open|bukas|launch|patakbuhin|open mo)(?: mo)?(?: nga| naman| lang| na)*(?: ang| yung| ung| yng| si| the| sa)?\\s+(.+?)(?:\\s+(?:nga|naman|lang|please|po))*$", RegexOption.IGNORE_CASE)
+    private val closeRx = Regex("^(?:axis,?\\s*)?(?:paki-?|pa-?)?(?:isara|isara mo|sara|sarado|i-?close|close|patayin ang app)(?: mo)?(?: nga| naman| lang| na)*(?: ang| yung| ung| the)?(?:\\s+.*)?$", RegexOption.IGNORE_CASE)
+    private val ytRx = Regex("(?:i-?search|hanapin|pahanap|hanap|search|i-?look up)(?: mo)?(?: nga| naman| lang)*(?: ang| yung| ung| for)?\\s+(.+?)(?:\\s+(?:sa|on)\\s+youtube)?(?:\\s+(?:nga|naman|po))*$", RegexOption.IGNORE_CASE)
+    private val splitRx = Regex("\\s+(?:at|tapos|then|and|pagkatapos|saka|tsaka|pagkatapos nun|tapos nun)\\s+|,\\s*", RegexOption.IGNORE_CASE)
 
     /** Returns the remaining part of the command for the AI, or null if fully handled. */
     // ---------- whole-command features (memory, notes, routines, canvas, teach, screen) ----------
     private fun rx(p: String) = Regex(p, RegexOption.IGNORE_CASE)
-    private val memAddRx = rx("^(?:update (?:your|ang) memory|remember(?: that)?|tandaan mo(?: na)?|i-?save (?:mo )?sa memory|add to (?:your )?memory)\\s*[:,-]?\\s*(.+)$")
+    private val memAddRx = rx("^(?:update (?:your|ang) memory|remember(?: that)?|tandaan mo(?: na| ito| to| ang| na ang)?|alalahanin mo|i-?remember mo|i-?save (?:mo )?sa memory|add to (?:your )?memory)\\s*[:,-]?\\s*(.+)$")
     private val memListRx = rx("^(?:what(?:'s| is) in your memory|show (?:your )?memory|read (?:your )?memory|ano(?:ng| ang) (?:laman ng )?memory mo|ano(?:ng| ang) natatandaan mo)\\??$")
     private val memClearRx = rx("^(?:clear (?:your )?memory|burahin (?:mo )?(?:ang |lahat ng )?memory)$")
     private val memForgetRx = rx("^(?:forget|kalimutan mo(?: na)?)\\s+(.+)$")
     private val memAskRx = rx("^(?:what do you (?:remember|know) about|ano(?:ng| ang) (?:alam|natatandaan) mo (?:tungkol )?(?:sa|kay))\\s+(.+?)\\??$")
-    private val noteAddRx = rx("^(?:update (?:your|my|ang) notes?|add (?:to )?(?:my |your )?notes?|i-?note mo|isulat mo sa notes?|take (?:a )?note|new note)\\s*[:,-]?\\s*(.+)$")
+    private val noteAddRx = rx("^(?:update (?:your|my|ang) notes?|add (?:to )?(?:my |your )?notes?|i-?note mo(?: na| ito| to)?|isulat mo(?: sa notes?)?|ilista mo|ilagay mo sa notes?|take (?:a )?note|new note|pa-?note)\\s*[:,-]?\\s*(.+)$")
     private val noteClearRx = rx("^(?:clear (?:your |my |the )?notes?|burahin (?:mo )?(?:ang |lahat ng )?notes?|delete (?:all )?(?:my )?notes?)$")
-    private val noteReadRx = rx("^(?:read (?:my |your |the )?notes?|show (?:my )?notes?|ano(?:ng| ang) notes? (?:ko|mo)|basahin (?:mo )?(?:ang )?notes?(?: ko)?)\\??$")
+    private val noteReadRx = rx("^(?:read (?:my |your |the )?notes?|show (?:my )?notes?|ano(?:ng| ang) notes? (?:ko|mo)|basahin (?:mo )?(?:ang |yung |ung )?notes?(?: ko)?|ano(?:ng| ang)? (?:nasa |laman ng )?notes? ko)\\??$")
     private val noteAskRx = rx("^(?:(?:may|meron(?:g)?) (?:ba )?(?:akong |kang )?notes? (?:ba )?(?:tungkol sa|about|sa)|do (?:i|you) have (?:any )?notes? (?:about|on)|is there (?:a )?note (?:about|on))\\s+(.+?)\\??$")
     private val teachRx = rx("^(?:turuan kita(?: ng| kung paano)?|teach you(?: how to)?|record(?: routine)?|i-?record mo)\\s+(.+)$")
     private val teachStopRx = rx("^(?:tapos na(?: ang record)?|stop recording|done recording|i-?save mo na|ok(?:ay)? tapos na)$")
@@ -300,7 +307,7 @@ Mga patakaran:
 
         for (step in 1..25) {
             // 2) Smart wait: continue as soon as the screen stops changing
-            svc.waitForIdle(minMs = if (step == 1 && !handledLocally) 60 else 200, quietMs = 280, maxMs = 1800)
+            svc.waitForIdle(minMs = if (step == 1 && !handledLocally) 40 else 150, quietMs = 220, maxMs = 1500)
 
             val pkg = svc.currentPackage()
             if (isBlockedPkg(pkg) && pkg != svc.packageName) {
@@ -330,7 +337,11 @@ Mga patakaran:
                 append("ELEMENTO SA SCREEN:\n").append(ScreenReader.describe(els))
             }
             // see the real screen too (icons without labels), with [id] marks drawn on it
-            val shot = if (prefs.vision) svc.screenshotMarked(els) else null
+            // smart vision: only send a screenshot when it helps (unlabeled icons, or the last try didn't work)
+            val unlabeled = els.count { (it.clickable || it.editable) && it.text.isBlank() && it.rid.isBlank() }
+            val struggling = history.lastOrNull()?.let { it.contains("WALANG NAGBAGO") || it.contains("hindi") || it.contains("walang") } == true
+            val needVision = prefs.vision && (unlabeled >= 2 || struggling || Regex("(?i)(pula|blue|asul|kulay|icon|picture|larawan|nasa (taas|baba|kanan|kaliwa)|pangalawa|una|huli|first|second|last)").containsMatchIn(command))
+            val shot = if (needVision) svc.screenshotMarked(els) else null
             usedAi = true
             val reply: JSONObject = try { gemini.askJson(sys, prompt, imageJpeg = shot) } finally { scan.cancel() }
             val sigBefore = ScreenReader.signature(pkg, els)

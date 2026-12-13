@@ -52,6 +52,16 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("vision", true)
         set(v) = sp.edit().putBoolean("vision", v).apply()
 
+    var ttsVoiceFil: String
+        get() = sp.getString("ttsVoiceFil", "") ?: ""
+        set(v) = sp.edit().putString("ttsVoiceFil", v).apply()
+    var ttsVoiceEn: String
+        get() = sp.getString("ttsVoiceEn", "") ?: ""
+        set(v) = sp.edit().putString("ttsVoiceEn", v).apply()
+    var ttsRate: Float
+        get() = sp.getFloat("ttsRate", 1.05f)
+        set(v) = sp.edit().putFloat("ttsRate", v).apply()
+
     var showBubble: Boolean
         get() = sp.getBoolean("showBubble", true)
         set(v) = sp.edit().putBoolean("showBubble", v).apply()
