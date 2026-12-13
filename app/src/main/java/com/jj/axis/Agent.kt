@@ -20,7 +20,7 @@ class Agent(private val svc: AxisAccessibilityService) {
         fun isBlockedPkg(pkg: String) = blocked.any { pkg.lowercase().contains(it) }
 
         private val askRx = Regex(
-            "\\b(read|basahin|basa|what|what's|whats|who|when|where|how many|how much|tell me|sabihin|ano|anong|ano'ng|sino|kailan|saan|ilan|ilang|magkano|oras|time|date|petsa)\\b",
+            "\\b(read|basahin|basa|what|what's|whats|who|when|where|how many|how much|tell me|sabihin|ano|anong|ano'ng|sino|kailan|saan|ilan|ilang|magkano|oras|time|date|petsa|describe|ilarawan|explain|ipaliwanag|nakikita|see)\\b",
             RegexOption.IGNORE_CASE
         )
         /** Axis talks back only when you asked it to read or answer something. */
@@ -28,7 +28,7 @@ class Agent(private val svc: AxisAccessibilityService) {
     }
 
     private val layer get() = svc.overlay.layer
-    private val history = ArrayList<String>()
+    val history = ArrayList<String>()
     private var answer: String? = null
 
     private val sendWords = Regex(
@@ -64,6 +64,7 @@ Mga patakaran:
 - Para buksan ang app, gamitin ang open_app (hindi kailangang hanapin ang icon).
 - Para mag-message sa Messenger: buksan ang Messenger, i-click ang search, i-type ang pangalan, piliin ang tamang tao, i-type ang message sa message box, tapos i-click ang Send.
 - Kung "i-play" ang unang video, i-click ang unang resulta na video (hindi ad, hindi Shorts kung hindi hiniling).
+- Kung tanong ito na masasagot mula sa ALAALA MO o sa sarili mong kaalaman, sagutin agad ng done (walang kailangang gawin sa phone).
 - Kapag tapos na ang utos (nakita mo sa screen), sagutin ng done. Kapag tanong lang at walang kailangang gawin sa phone, done na may sagot.
 - Huwag gumalaw sa banking, payment o password screens. Huwag mag-imbento ng message na hindi sinabi ng user.
 """.trimIndent()
@@ -75,7 +76,110 @@ Mga patakaran:
     private val splitRx = Regex("\\s+(?:at|tapos|then|and|pagkatapos)\\s+|,\\s*", RegexOption.IGNORE_CASE)
 
     /** Returns the remaining part of the command for the AI, or null if fully handled. */
+    // ---------- whole-command features (memory, notes, routines, canvas, teach, screen) ----------
+    private fun rx(p: String) = Regex(p, RegexOption.IGNORE_CASE)
+    private val memAddRx = rx("^(?:update (?:your|ang) memory|remember(?: that)?|tandaan mo(?: na)?|i-?save (?:mo )?sa memory|add to (?:your )?memory)\\s*[:,-]?\\s*(.+)$")
+    private val memListRx = rx("^(?:what(?:'s| is) in your memory|show (?:your )?memory|read (?:your )?memory|ano(?:ng| ang) (?:laman ng )?memory mo|ano(?:ng| ang) natatandaan mo)\\??$")
+    private val memClearRx = rx("^(?:clear (?:your )?memory|burahin (?:mo )?(?:ang |lahat ng )?memory)$")
+    private val memForgetRx = rx("^(?:forget|kalimutan mo(?: na)?)\\s+(.+)$")
+    private val memAskRx = rx("^(?:what do you (?:remember|know) about|ano(?:ng| ang) (?:alam|natatandaan) mo (?:tungkol )?(?:sa|kay))\\s+(.+?)\\??$")
+    private val noteAddRx = rx("^(?:update (?:your|my|ang) notes?|add (?:to )?(?:my |your )?notes?|i-?note mo|isulat mo sa notes?|take (?:a )?note|new note)\\s*[:,-]?\\s*(.+)$")
+    private val noteClearRx = rx("^(?:clear (?:your |my |the )?notes?|burahin (?:mo )?(?:ang |lahat ng )?notes?|delete (?:all )?(?:my )?notes?)$")
+    private val noteReadRx = rx("^(?:read (?:my |your |the )?notes?|show (?:my )?notes?|ano(?:ng| ang) notes? (?:ko|mo)|basahin (?:mo )?(?:ang )?notes?(?: ko)?)\\??$")
+    private val noteAskRx = rx("^(?:(?:may|meron(?:g)?) (?:ba )?(?:akong |kang )?notes? (?:ba )?(?:tungkol sa|about|sa)|do (?:i|you) have (?:any )?notes? (?:about|on)|is there (?:a )?note (?:about|on))\\s+(.+?)\\??$")
+    private val teachRx = rx("^(?:turuan kita(?: ng| kung paano)?|teach you(?: how to)?|record(?: routine)?|i-?record mo)\\s+(.+)$")
+    private val teachStopRx = rx("^(?:tapos na(?: ang record)?|stop recording|done recording|i-?save mo na|ok(?:ay)? tapos na)$")
+    private val routineAddRx = rx("^(?:gumawa ng routine|create (?:a )?routine|new routine)\\s+(.+?)\\s*[:,-]\\s*(.+)$")
+    private val screenRx = rx("(ano(?:ng| ang) (?:nasa|nakikita sa) screen|what(?:'s| is) on (?:my |the )?screen|explain (?:this|the screen|ito)|summari[sz]e (?:this|the screen|ito)|ibuod mo|ipaliwanag mo(?: ito| ang screen)?|translate (?:this|the screen)|isalin mo(?: ito)?)")
+    private val drawRx = rx("^(?:mag-?drawing|magdrawing|gumuhit|iguhit mo|i-?drawing mo|draw|mag-?drawing ka)(?: ka)?(?: ng| mo ang| mo| a| an| me a| me an| me)?\\s+(.+)$")
+    private val seeOpenRx = rx("(see the world|tingnan (mo )?ang mundo|buksan (mo )?ang (camera|mata) ni axis|open (your|axis) camera|axis camera|gamitin (mo )?ang camera mo)")
+    private val seeAskRx = rx("(nakikita|see|ito|this|that|iyan|yan|describe|ilarawan|basahin|read)")
+    private val canvasOpenRx = rx("^(?:buksan(?: mo)?(?: ang)?|open)\\s+(?:axis )?canvas$")
+
+    private suspend fun features(cmd: String): String? {
+        val c = cmd.trim().trimEnd('.', '!')
+        memAddRx.find(c)?.let { Store.remember(it.groupValues[1]); history.add("memory+"); return "Natandaan ko: ${it.groupValues[1]}" }
+        if (memClearRx.matches(c)) { Store.clearMemory(); history.add("memory clear"); return "Na-clear ko ang memory ko." }
+        if (memListRx.matches(c)) {
+            val m = Store.memory()
+            if (m.isEmpty()) return "Wala pa akong natatandaan."
+            svc.overlay.showAnswer("🧠 Memory ni Axis", m.take(30).joinToString("\n") { "• ${it.text}" })
+            return "May ${m.size} akong natatandaan. " + m.take(3).joinToString(". ") { it.text }
+        }
+        memForgetRx.find(c)?.let { val n = Store.forget(it.groupValues[1]); return if (n > 0) "Kinalimutan ko na ang $n na alaala." else "Wala akong ganoong natatandaan." }
+        memAskRx.find(c)?.let {
+            val hits = Store.search(Store.memory(), it.groupValues[1])
+            return if (hits.isEmpty()) "Wala akong natatandaan tungkol diyan." else hits.joinToString(". ") { h -> h.text }
+        }
+        noteAddRx.find(c)?.let { Store.addNote(it.groupValues[1]); history.add("note+"); return "Naisulat sa notes: ${it.groupValues[1]}" }
+        if (noteClearRx.matches(c)) { Store.clearNotes(); return "Na-clear ko ang lahat ng notes." }
+        if (noteReadRx.matches(c)) {
+            val n = Store.notes()
+            if (n.isEmpty()) return "Wala kang notes."
+            svc.overlay.showAnswer("📝 Notes", n.take(40).mapIndexed { i, e -> "${i + 1}. ${e.text}" }.joinToString("\n"))
+            return "May ${n.size} kang notes. " + n.take(3).mapIndexed { i, e -> "${i + 1}: ${e.text}" }.joinToString(". ")
+        }
+        noteAskRx.find(c)?.let {
+            val hits = Store.search(Store.notes(), it.groupValues[1])
+            if (hits.isEmpty()) return "Wala kang notes tungkol sa ${it.groupValues[1]}."
+            svc.overlay.showAnswer("📝 Notes: ${it.groupValues[1]}", hits.joinToString("\n") { h -> "• ${h.text}" })
+            return "Oo, may ${hits.size}: " + hits.joinToString(". ") { h -> h.text }
+        }
+        teachRx.find(c)?.let { svc.startRecording(it.groupValues[1].trim()); return "Sige, nanonood ako. Gawin mo na, tapos sabihin ang \"tapos na\"." }
+        if (teachStopRx.matches(c)) return svc.stopRecording()
+        routineAddRx.find(c)?.let {
+            val steps = it.groupValues[2].split(splitRx).map { s -> s.trim() }.filter { s -> s.isNotEmpty() }
+            Store.putRoutine(Routine(it.groupValues[1].trim(), steps))
+            return "Na-save ang routine \"${it.groupValues[1].trim()}\" (${steps.size} hakbang)."
+        }
+        if (canvasOpenRx.matches(c)) { svc.openCanvas(null); return "Binuksan ang Axis Canvas." }
+        drawRx.find(c)?.let { svc.openCanvas(it.groupValues[1].trim()); return "Gumuguhit na ako sa Axis Canvas…" }
+        if (seeOpenRx.containsMatchIn(c)) { svc.openSee(); return "Binuksan ko ang mata ko. Itanong mo kung ano ang nakikita ko." }
+        SeeActivity.current?.let { cam ->
+            // camera is open: questions are about what it sees
+            if (wantsSpokenAnswer(c) || seeAskRx.containsMatchIn(c)) return cam.ask(c)
+        }
+        if (screenRx.containsMatchIn(c)) return explainScreen(c)
+        Store.findRoutine(c)?.let { return runRoutine(it) }
+        return null
+    }
+
+    private suspend fun runRoutine(r: Routine): String {
+        layer.status = "Routine: ${r.name}"
+        for ((i, step) in r.steps.withIndex()) {
+            layer.caption = "${i + 1}/${r.steps.size}: ${step.removePrefix("@")}"
+            if (step.startsWith("@")) {
+                if (!svc.replayStep(step)) return "Huminto ang routine sa hakbang ${i + 1} (${step.substringAfter(':').take(30)})."
+                svc.waitForIdle(minMs = 250, quietMs = 300, maxMs = 2500)
+            } else {
+                val res = Agent(svc).run(step)
+                if (res.startsWith("May error") || res.startsWith("Sige, hindi")) return "Huminto ang routine: $res"
+            }
+        }
+        return "Tapos ang routine na ${r.name}."
+    }
+
+    /** "What's on my screen?" — read all text on screen and let Gemini explain / summarize / translate. */
+    private suspend fun explainScreen(question: String): String {
+        if (!svc.isOnline()) return "Kailangan ng internet para ipaliwanag ang screen."
+        val els = svc.readScreen()
+        val text = els.map { it.text }.filter { it.isNotBlank() }.distinct().joinToString("\n").take(7000)
+        layer.status = "Reader: binabasa ang buong screen…"
+        val scan = svc.scope.launch { scanAnimation(els) }
+        val g = Gemini(svc.prefs.apiKey, svc.prefs.model) { m -> svc.prefs.model = m }
+        val r = try {
+            g.askJson(
+                "Ikaw si Axis. Sagutin ang tanong tungkol sa laman ng screen ng phone. Taglish, malinaw, maikli (hanggang 6 na pangungusap). Sumagot ng JSON: {\"say\":\"...\"}",
+                "TANONG: $question\n\nLAMAN NG SCREEN:\n$text", maxTokens = 900
+            )
+        } finally { scan.cancel(); layer.highlights = emptyList() }
+        val say = r.optString("say").ifBlank { "Hindi ko maintindihan ang screen." }
+        svc.overlay.showAnswer("👁 Ano ang nasa screen", say)
+        return say
+    }
+
     private suspend fun fastPath(command: String): String? {
+        features(command)?.let { answer = it; return null }
         val parts = command.trim().split(splitRx).map { it.trim() }.filter { it.isNotEmpty() }
         if (parts.isEmpty()) return command
         val first = parts[0]
@@ -164,6 +268,10 @@ Mga patakaran:
         val remaining = fastPath(command) ?: return answer ?: "Tapos na."
         val handledLocally = history.isNotEmpty()
         if (!svc.isOnline()) {
+            if (!handledLocally && wantsSpokenAnswer(command)) {
+                val hits = Store.search(Store.memory() + Store.notes(), command, 3)
+                if (hits.isNotEmpty()) return hits.joinToString(". ") { it.text }
+            }
             return if (handledLocally) "Nagawa ko ang kaya offline. Kailangan ng internet para sa natitira: $remaining"
             else "Walang internet. Offline, kaya ko lang: buksan/isara ang app, back, home."
         }
@@ -185,6 +293,10 @@ Mga patakaran:
 
             val prompt = buildString {
                 append("UTOS: ").append(command).append('\n')
+                if (step == 1) {
+                    val mem = Store.memory().take(25)
+                    if (mem.isNotEmpty()) append("ALAALA MO (sinabi ni ${prefs.userName} na tandaan mo; gamitin kung may kinalaman):\n").append(mem.joinToString("\n") { "- " + it.text }).append('\n')
+                }
                 if (remaining != command) append("NATITIRANG GAGAWIN: ").append(remaining).append('\n')
                 append("SCREEN: ").append(sw).append('x').append(sh).append(", app ngayon: ").append(pkg).append('\n')
                 // app list only when it may be needed (saves tokens = faster)

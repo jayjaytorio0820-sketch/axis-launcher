@@ -52,6 +52,7 @@ class AxisAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         prefs = Prefs(this)
+        Store.init(this)
         overlay = AgentOverlay(this, { onBubbleTap() }, { startPtt() }, { endPtt() })
         if (AppRepo.apps.isEmpty()) AppRepo.load(this)
         if (prefs.showBubble) overlay.showBubble()
@@ -66,6 +67,7 @@ class AxisAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         if (event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) { recordNotification(event); return }
+        if (recording != null) recordEvent(event)
         // ignore our own overlay windows
         if (event.packageName?.toString() == packageName) return
         lastEventAt = android.os.SystemClock.uptimeMillis()
@@ -109,6 +111,92 @@ class AxisAccessibilityService : AccessibilityService() {
                 overlay.hideLayerSoon()
             }
         }
+    }
+
+    // ---------------- "Turuan mo ako" (teach by demonstration) ----------------
+    private var recording: MutableList<String>? = null
+    private var recordName = ""
+    private var recordPkg = ""
+
+    fun startRecording(name: String) {
+        recordName = name; recording = ArrayList(); recordPkg = ""
+        overlay.showLayer()
+        overlay.layer.status = "🔴 Nagre-record: $name"
+        overlay.layer.caption = "Gawin mo na. I-hold ang ◉ at sabihin \"tapos na\" kapag tapos."
+    }
+
+    fun stopRecording(): String {
+        val steps = recording ?: return "Walang nire-record."
+        recording = null
+        if (steps.isEmpty()) return "Wala akong nakitang ginawa mo."
+        Store.putRoutine(Routine(recordName, steps.toList()))
+        return "Natutunan ko na ang \"$recordName\" (${steps.size} hakbang). Sabihin lang ang \"$recordName\" para ulitin."
+    }
+
+    private fun recordEvent(e: AccessibilityEvent) {
+        val rec = recording ?: return
+        val pkg = e.packageName?.toString() ?: return
+        if (pkg == packageName || pkg.contains("systemui") || Agent.isBlockedPkg(pkg)) return
+        // only record inside a real app (skip launcher/home taps)
+        val isApp = AppRepo.apps.any { it.pkg == pkg }
+        if (recordPkg.isEmpty() && isApp && e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) { recordPkg = pkg; rec.add("@open:$pkg") }
+        if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg != recordPkg) return
+        when (e.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                if (pkg != recordPkg && AppRepo.apps.any { it.pkg == pkg }) {
+                    recordPkg = pkg
+                    if (rec.lastOrNull()?.startsWith("@open:") == true) rec.removeAt(rec.size - 1)
+                    rec.add("@open:$pkg")
+                }
+            }
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> {
+                val label = (e.contentDescription?.toString()?.takeIf { it.isNotBlank() }
+                    ?: e.text.joinToString(" ").trim()).take(60)
+                if (label.isNotBlank()) rec.add("@click:$label")
+            }
+            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
+                val t = e.text.joinToString(" ")
+                if (rec.lastOrNull()?.startsWith("@type:") == true) rec[rec.size - 1] = "@type:$t" else rec.add("@type:$t")
+            }
+        }
+        overlay.layer.caption = "${rec.size} hakbang: ${rec.last().removePrefix("@").take(40)}"
+    }
+
+    /** Replays one recorded step ("@open:pkg", "@click:label", "@type:text"). */
+    suspend fun replayStep(step: String): Boolean {
+        val kind = step.substringBefore(':'); val arg = step.substringAfter(':')
+        return when (kind) {
+            "@open" -> AppRepo.launch(this, arg)
+            "@type" -> typeInto(null, arg)
+            "@click" -> {
+                var target: UiElement? = null
+                for (tries in 0 until 6) {
+                    target = readScreen().firstOrNull { it.text.equals(arg, true) }
+                        ?: readScreen().firstOrNull { it.text.contains(arg, true) || (arg.length > 3 && arg.contains(it.text, true) && it.text.length > 3) }
+                    if (target != null) break
+                    delay(350)
+                }
+                val t = target ?: return false
+                val c = overlay.layer.clicker
+                c.visible = true; c.tx = t.bounds.exactCenterX(); c.ty = t.bounds.exactCenterY()
+                overlay.layer.focusRect = t.bounds
+                delay(220); c.x = c.tx; c.y = c.ty; c.ripple = 0.01f
+                val ok = clickElement(t)
+                overlay.layer.focusRect = null
+                ok
+            }
+            else -> false
+        }
+    }
+
+    fun openSee() {
+        startActivity(Intent(this, SeeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+    }
+
+    fun openCanvas(prompt: String?) {
+        val i = Intent(this, CanvasActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        if (prompt != null) i.putExtra("prompt", prompt)
+        startActivity(i)
     }
 
     // ---------------- Push-to-talk ----------------
@@ -411,13 +499,16 @@ class AxisAccessibilityService : AccessibilityService() {
         statusListener?.invoke("Ginagawa: $text")
         val wantsVoice = Agent.wantsSpokenAnswer(text)
         agentJob = scope.launch {
+            val agent = Agent(this@AxisAccessibilityService)
             val result = try {
-                Agent(this@AxisAccessibilityService).run(text)
+                agent.run(text)
             } catch (e: kotlinx.coroutines.CancellationException) {
+                Store.addLog(text, "itinigil", agent.history)
                 throw e
             } catch (e: Exception) {
                 "May error: ${e.message}"
             }
+            Store.addLog(text, result, agent.history)
             finishIdle(result, speakIt = wantsVoice)
             overlay.layer.postDelayed({ resumeWake() }, if (wantsVoice) 400 else 300)
         }

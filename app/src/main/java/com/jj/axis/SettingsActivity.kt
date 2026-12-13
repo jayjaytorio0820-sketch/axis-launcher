@@ -67,10 +67,6 @@ class SettingsActivity : Activity() {
         col.addView(button("I-on ang Axis Agent (Accessibility)") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
-        col.addView(button("Gawing default launcher ang Axis") {
-            try { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
-            catch (e: Exception) { startActivity(Intent(Settings.ACTION_SETTINGS)) }
-        })
         col.addView(button("Battery: huwag i-optimize ang Axis") {
             try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
             catch (e: Exception) { startActivity(Intent(Settings.ACTION_SETTINGS)) }

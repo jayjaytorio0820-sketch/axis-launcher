@@ -368,13 +368,45 @@ class AgentOverlay(
         try { wm.addView(panel, p); confirmView = panel } catch (_: Exception) { onResult(false) }
     }
 
+    private var answerView: View? = null
+
+    /** A readable card for longer answers (notes, memory, screen explanations). */
+    fun showAnswer(title: String, body: String) {
+        dismissAnswer()
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((18 * d).toInt(), (14 * d).toInt(), (18 * d).toInt(), (10 * d).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 22 * d
+                setColor(0xF20A0F1C.toInt())
+                setStroke((1 * d).toInt(), 0x885AB0FF.toInt())
+            }
+        }
+        card.addView(TextView(ctx).apply { text = title; setTextColor(0xFF5AB0FF.toInt()); textSize = 14f; typeface = Typeface.DEFAULT_BOLD })
+        val sv = android.widget.ScrollView(ctx)
+        sv.addView(TextView(ctx).apply { text = body; setTextColor(Color.WHITE); textSize = 15f; setLineSpacing(0f, 1.2f); setPadding(0, (8 * d).toInt(), 0, (8 * d).toInt()) })
+        card.addView(sv, LinearLayout.LayoutParams(-1, 0, 1f))
+        card.addView(Button(ctx).apply { text = "Isara"; setOnClickListener { dismissAnswer() } }, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END })
+        val p = overlayParams(true, WindowManager.LayoutParams.MATCH_PARENT, (ctx.resources.displayMetrics.heightPixels * 0.5f).toInt())
+        p.gravity = Gravity.TOP
+        p.y = (70 * d).toInt()
+        p.horizontalMargin = 0.03f
+        try { wm.addView(card, p); answerView = card } catch (_: Exception) {}
+        card.postDelayed({ if (answerView === card) dismissAnswer() }, 45_000)
+    }
+
+    fun dismissAnswer() {
+        answerView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        answerView = null
+    }
+
     fun dismissConfirm() {
         confirmView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
         confirmView = null
     }
 
     fun destroy() {
-        dismissConfirm(); hideBubble()
+        dismissConfirm(); dismissAnswer(); hideBubble()
         layer.stop()
         if (layerAdded) try { wm.removeView(layer) } catch (_: Exception) {}
         layerAdded = false

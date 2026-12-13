@@ -137,7 +137,7 @@ class GraphView(ctx: Context) : View(ctx) {
 
     override fun onDraw(canvas: Canvas) {
         val cx = width / 2f
-        val cy = height * 0.47f
+        val cy = height * 0.40f
         val radius = min(width, height) * 0.42f * zoom
         rotY += if (agentBusy) spin * 4 else spin
         tGlobal += 0.016f
@@ -253,7 +253,7 @@ class GraphView(ctx: Context) : View(ctx) {
     })
 
     private fun isCenter(e: MotionEvent): Boolean {
-        val dx = e.x - width / 2f; val dy = e.y - height * 0.47f
+        val dx = e.x - width / 2f; val dy = e.y - height * 0.40f
         return dx * dx + dy * dy < (46 * d) * (46 * d)
     }
 

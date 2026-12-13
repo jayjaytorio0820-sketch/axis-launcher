@@ -40,6 +40,7 @@ class MainActivity : Activity(), GraphView.Listener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
+        Store.init(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
@@ -92,6 +93,27 @@ class MainActivity : Activity(), GraphView.Listener {
         bottom.addView(setup)
         bottom.addView(View(this), LinearLayout.LayoutParams(1, (10 * d).toInt()))
         bottom.addView(status)
+        bottom.addView(View(this), LinearLayout.LayoutParams(1, (12 * d).toInt()))
+
+        // feature dock
+        val dock = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        fun dockItem(icon: String, label: String, onClick: () -> Unit) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            setPadding((10 * d).toInt(), (8 * d).toInt(), (10 * d).toInt(), (8 * d).toInt())
+            addView(TextView(this@MainActivity).apply { text = icon; textSize = 20f; gravity = Gravity.CENTER })
+            addView(TextView(this@MainActivity).apply { text = label; textSize = 10f; setTextColor(0xFFB8C8E8.toInt()); gravity = Gravity.CENTER; letterSpacing = 0.05f })
+            background = GradientDrawable().apply { cornerRadius = 16 * d; setColor(0x551A2540); setStroke((1 * d).toInt(), 0x335AB0FF) }
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = (3 * d).toInt(); marginEnd = (3 * d).toInt() }
+            setOnClickListener { onClick() }
+        }
+        fun openList(mode: String) = startActivity(Intent(this, ListActivity::class.java).putExtra("mode", mode))
+        dock.addView(dockItem("🎨", "Canvas") { startActivity(Intent(this, CanvasActivity::class.java)) })
+        dock.addView(dockItem("👁", "See") { startActivity(Intent(this, SeeActivity::class.java)) })
+        dock.addView(dockItem("📝", "Notes") { openList("notes") })
+        dock.addView(dockItem("🧠", "Memory") { openList("memory") })
+        dock.addView(dockItem("⚡", "Routines") { openList("routines") })
+        dock.addView(dockItem("📜", "Log") { openList("log") })
+        bottom.addView(dock, LinearLayout.LayoutParams(-1, -2))
         root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
         setContentView(root)
@@ -115,9 +137,6 @@ class MainActivity : Activity(), GraphView.Listener {
         graph.stopAnim()
         clock.removeCallbacks(tick)
     }
-
-    @Deprecated("Launcher: back does nothing")
-    override fun onBackPressed() { /* stay on home */ }
 
     private fun updateClock() {
         val now = Date()

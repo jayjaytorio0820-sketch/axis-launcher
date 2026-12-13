@@ -46,16 +46,21 @@ class Gemini(
     } catch (e: Exception) { text }
 
 
-    suspend fun askJson(system: String, user: String): JSONObject = withContext(Dispatchers.IO) {
+    suspend fun askJson(system: String, user: String, maxTokens: Int = 400, imageJpeg: ByteArray? = null): JSONObject = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) throw GeminiException("Walang Gemini API key. Ilagay mo sa Axis Settings.")
         fun body() = JSONObject().apply {
             put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
             put("contents", JSONArray().put(
-                JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", user)))
+                JSONObject().put("role", "user").put("parts", JSONArray().apply {
+                    if (imageJpeg != null) put(JSONObject().put("inlineData", JSONObject()
+                        .put("mimeType", "image/jpeg")
+                        .put("data", android.util.Base64.encodeToString(imageJpeg, android.util.Base64.NO_WRAP))))
+                    put(JSONObject().put("text", user))
+                })
             ))
             val gen = JSONObject()
                 .put("temperature", 0.1)
-                .put("maxOutputTokens", 400)
+                .put("maxOutputTokens", maxTokens)
                 .put("responseMimeType", "application/json")
             // Gemini 3.x: keep thinking minimal for speed
             if (useThinkingLevel && Regex("gemini-[3-9]").containsMatchIn(model)) {
