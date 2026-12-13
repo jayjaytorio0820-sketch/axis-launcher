@@ -291,7 +291,7 @@ class AxisAccessibilityService : AccessibilityService() {
         pttReleased = false
         Gemini.warmUp(prefs.apiKey)
         // Best path: record from the very first moment, Gemini understands it (Taglish-friendly)
-        if (prefs.geminiVoice && prefs.apiKey.isNotBlank() && isOnline() && System.currentTimeMillis() > slowNetUntil &&
+        if (prefs.geminiVoice && prefs.apiKey.isNotBlank() && isOnline() && System.currentTimeMillis() > slowNetUntil && !Gemini.quotaOut() &&
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             val r = PttRecorder(this) { lvl -> overlay.layer.level = lvl }
             if (r.start()) {
@@ -344,7 +344,7 @@ class AxisAccessibilityService : AccessibilityService() {
                     throw e
                 } catch (e: Throwable) {
                     err = e.message ?: e.javaClass.simpleName
-                    if (err.contains("internet", true)) slowNetUntil = System.currentTimeMillis() + 10 * 60_000
+                    if (err.contains("internet", true) || err.contains("quota", true)) slowNetUntil = System.currentTimeMillis() + 10 * 60_000
                     ""
                 }
                 lastTranscribeMs = System.currentTimeMillis() - t0

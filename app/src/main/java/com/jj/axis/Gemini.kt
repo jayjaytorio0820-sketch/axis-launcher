@@ -85,6 +85,9 @@ class Gemini(
         @Volatile var lastMs = 0L
         /** Short diagnostic of the last call: model, HTTP codes, time. */
         @Volatile var lastInfo = ""
+        /** Set when all models answered "quota exceeded": skip Gemini for a while instead of hanging. */
+        @Volatile var quotaOutUntil = 0L
+        fun quotaOut() = System.currentTimeMillis() < quotaOutUntil
         /** Models that just hit the free-tier limit, and until when to avoid them. */
         val coolDown = java.util.concurrent.ConcurrentHashMap<String, Long>()
         /** Opens the connection to Google early (while you're still talking) so the real call starts faster. */
@@ -132,6 +135,7 @@ class Gemini(
             put("generationConfig", gen)
         }.toString()
 
+        if (quotaOut()) throw GeminiException("Naubos ang libreng quota ni Gemini ngayong araw (nagre-reset mga 4 PM). Offline na utos lang muna.")
         var lastErr = ""
         val tried = mutableSetOf<String>()
         val t0 = System.currentTimeMillis()
@@ -200,6 +204,10 @@ class Gemini(
             }
         }
         lastInfo = "$model · ${codes.joinToString(",")} · bigo"
+        if (lastErr.contains("quota", true) || codes.all { it == "429" }) {
+            quotaOutUntil = System.currentTimeMillis() + 30 * 60_000
+            throw GeminiException("Naubos ang libreng quota ni Gemini ngayong araw (nagre-reset mga 4 PM). Gumagana pa rin ang offline na utos: buksan/isara ang app, alarm, timer, flashlight, notes, memory.")
+        }
         throw GeminiException("Hindi makakonekta kay Gemini. $lastErr")
     }
 
