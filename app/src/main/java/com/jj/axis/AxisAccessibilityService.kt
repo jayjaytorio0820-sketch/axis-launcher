@@ -114,6 +114,15 @@ class AxisAccessibilityService : AccessibilityService() {
         return g?.let { android.content.ComponentName(it.serviceInfo.packageName, it.serviceInfo.name) }
     }
 
+    fun isOnline(): Boolean {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    private fun onDeviceVoiceAvailable(): Boolean =
+        Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
+
     fun startListening() {
         voiceAttempt = 0
         listenOnce()
@@ -130,13 +139,21 @@ class AxisAccessibilityService : AccessibilityService() {
         }
         recognizer?.destroy()
         // attempt 0: Google service + your language; 1: Google + en-US; 2: phone default service
+        val offline = !isOnline()
+        val useOnDevice = offline && onDeviceVoiceAvailable()
         val comp = if (voiceAttempt < 2) pickRecognizer() else null
-        val lang = if (voiceAttempt == 0) prefs.language else "en-US"
-        val r = if (comp != null) SpeechRecognizer.createSpeechRecognizer(this, comp) else SpeechRecognizer.createSpeechRecognizer(this)
+        // offline: English only (offline Filipino packs are usually not available)
+        val lang = if (offline || voiceAttempt > 0) "en-US" else prefs.language
+        if (offline) overlay.layer.status = "Nakikinig (offline, English)…"
+        val r = when {
+            useOnDevice && Build.VERSION.SDK_INT >= 31 -> SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+            comp != null -> SpeechRecognizer.createSpeechRecognizer(this, comp)
+            else -> SpeechRecognizer.createSpeechRecognizer(this)
+        }
         recognizer = r
         overlay.showLayer()
         overlay.layer.active = true
-        overlay.layer.status = "Nakikinig…"
+        overlay.layer.status = if (offline) "Nakikinig (offline, English)…" else "Nakikinig…"
         overlay.layer.caption = ""
         listening = true
         overlay.setBubbleListening(true, false)
@@ -171,7 +188,7 @@ class AxisAccessibilityService : AccessibilityService() {
                 overlay.setBubbleListening(false, false)
                 val msg = when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Hindi kita narinig. Subukan ulit."
-                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Walang internet para sa voice."
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Walang internet. I-download ang English offline voice sa ⚙ Settings."
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Kailangan ng mic permission."
                     11, 5 -> "Naputol ang voice service. I-update ang Google app, o i-tap si AXIS para mag-type."
                     12, 13 -> "Hindi suportado ang wika. Gawing en-US sa Settings."
@@ -185,6 +202,7 @@ class AxisAccessibilityService : AccessibilityService() {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+            if (offline) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }

@@ -70,8 +70,8 @@ Mga patakaran:
         val rest = parts.drop(1).joinToString(" at ")
         val lower = first.lowercase()
 
-        if (lower in listOf("back", "bumalik", "balik")) { svc.back(); history.add("back"); return rest.ifBlank { null } }
-        if (lower in listOf("home", "umuwi", "sa home")) { svc.home(); history.add("home"); return rest.ifBlank { null } }
+        if (lower in listOf("back", "go back", "bumalik", "balik")) { svc.back(); history.add("back"); return rest.ifBlank { null } }
+        if (lower in listOf("home", "go home", "umuwi", "sa home")) { svc.home(); history.add("home"); return rest.ifBlank { null } }
         if (closeRx.matches(first)) {
             layer.status = "Axis: isinasara ang app"
             svc.closeCurrentApp(); history.add("close_app -> isinara"); return rest.ifBlank { null }
@@ -125,6 +125,10 @@ Mga patakaran:
         // 1) Instant local handling for simple parts
         val remaining = fastPath(command) ?: return "Tapos na."
         val handledLocally = history.isNotEmpty()
+        if (!svc.isOnline()) {
+            return if (handledLocally) "Nagawa ko ang kaya offline. Kailangan ng internet para sa natitira: $remaining"
+            else "Walang internet. Offline, kaya ko lang: buksan/isara ang app, back, home."
+        }
 
         for (step in 1..25) {
             // 2) Smart wait: continue as soon as the screen stops changing

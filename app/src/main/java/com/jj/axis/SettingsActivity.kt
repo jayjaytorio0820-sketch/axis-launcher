@@ -105,6 +105,38 @@ class SettingsActivity : Activity() {
         val lang = field(prefs.language, "Voice language (fil-PH o en-US)")
         col.addView(lang)
 
+        col.addView(header("OFFLINE VOICE (English)"))
+        col.addView(note("Para gumana ang voice kahit walang internet. Gamitin habang may Wi-Fi."))
+        val offOut = note("")
+        col.addView(button("I-download ang English offline voice") {
+            if (android.os.Build.VERSION.SDK_INT >= 33 && android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+                try {
+                    val i = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                        .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "en-US")
+                    val rec = android.speech.SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+                    rec.triggerModelDownload(i)
+                    offOut.text = "⬇ Sinimulan ang download. Tingnan ang notification ng Google. Pag tapos na, gagana na ang voice offline."
+                    offOut.postDelayed({ rec.destroy() }, 4000)
+                } catch (e: Exception) {
+                    offOut.text = "Hindi ma-trigger dito (${e.message}). Gamitin ang manual na paraan sa ibaba."
+                }
+            } else {
+                offOut.text = "Walang on-device voice sa phone na ito mula sa Axis. Gamitin ang manual na paraan sa ibaba."
+            }
+        })
+        col.addView(offOut)
+        col.addView(button("Manual: buksan ang Google voice settings") {
+            val tries = listOf(
+                Intent("com.google.android.googlequicksearchbox.action.PRIVACY_ADVISOR"),
+                Intent().setClassName("com.google.android.googlequicksearchbox", "com.google.android.apps.gsa.settingsui.VoiceSearchPreferences"),
+                Intent(Settings.ACTION_VOICE_INPUT_SETTINGS),
+                Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)
+            )
+            val ok = tries.drop(1).any { i -> try { startActivity(i); true } catch (e: Exception) { false } }
+            if (!ok) Toast.makeText(this, "Buksan: Google app → Settings → Voice → Offline speech recognition → English (US)", Toast.LENGTH_LONG).show()
+        })
+        col.addView(note("Manual: Google app → profile → Settings → Voice → Offline speech recognition → English (US) → Download."))
+
         col.addView(header("4 · AGENT"))
         col.addView(switch("Confirm muna bago mag-send/post", prefs.confirmSend) { prefs.confirmSend = it })
         col.addView(switch("Sumagot gamit ang boses", prefs.speakReplies) { prefs.speakReplies = it })
