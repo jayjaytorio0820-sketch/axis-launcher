@@ -11,7 +11,9 @@ data class UiElement(
     val text: String,
     val clickable: Boolean,
     val editable: Boolean,
-    val scrollable: Boolean
+    val scrollable: Boolean,
+    val rid: String = "",
+    val state: String = ""
 )
 
 /** Turns the accessibility tree into a compact, numbered list the model can act on. */
@@ -35,7 +37,14 @@ object ScreenReader {
             val useful = clickable || editable || scrollable || label.isNotEmpty()
             if (useful && r.width() > 2 && r.height() > 2 && Rect.intersects(r, screen)) {
                 val cls = n.className?.toString()?.substringAfterLast('.') ?: "View"
-                out.add(UiElement(out.size, n, r, cls, label.take(70), clickable, editable, scrollable))
+                val rid = n.viewIdResourceName?.substringAfter(":id/")?.take(40) ?: ""
+                val st = buildList {
+                    if (n.isCheckable) add(if (n.isChecked) "checked" else "unchecked")
+                    if (n.isSelected) add("selected")
+                    if (!n.isEnabled) add("disabled")
+                    if (n.isFocused) add("focused")
+                }.joinToString(",")
+                out.add(UiElement(out.size, n, r, cls, label.take(70), clickable, editable, scrollable, rid, st))
             }
             for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
         }
@@ -43,12 +52,18 @@ object ScreenReader {
         return out
     }
 
+    /** A fingerprint of the screen, to tell if an action changed anything. */
+    fun signature(pkg: String, els: List<UiElement>): Int =
+        (pkg + "|" + els.joinToString("|") { it.text + it.rid + it.state + it.bounds.top / 40 }).hashCode()
+
     fun describe(els: List<UiElement>): String {
         if (els.isEmpty()) return "(walang nababasang elemento sa screen)"
         val sb = StringBuilder()
         for (e in els) {
             sb.append('[').append(e.id).append("] ").append(e.kind)
             if (e.text.isNotEmpty()) sb.append(" \"").append(e.text.replace("\n", " ")).append('"')
+            if (e.rid.isNotEmpty()) sb.append(" #").append(e.rid)
+            if (e.state.isNotEmpty()) sb.append(" [").append(e.state).append(']')
             val flags = buildList {
                 if (e.clickable) add("click")
                 if (e.editable) add("edit")

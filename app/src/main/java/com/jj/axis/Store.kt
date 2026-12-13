@@ -92,6 +92,25 @@ object Store {
             ?: routines().firstOrNull { c.isNotEmpty() && it.name.lowercase().length >= 3 && c == it.name.lowercase() + " mode" }
     }
 
+    // ---------- learned commands (auto-learned from successful runs) ----------
+    private fun key(cmd: String) = cmd.lowercase().replace(Regex("[^\\p{L}\\p{N} ]"), " ").replace(Regex("\\s+"), " ").trim()
+    fun learnedFor(cmd: String): List<String>? {
+        val o = try { JSONObject(sp.getString("learned", "{}")) } catch (e: Exception) { JSONObject() }
+        val arr = o.optJSONArray(key(cmd)) ?: return null
+        return List(arr.length()) { arr.optString(it) }
+    }
+    fun putLearned(cmd: String, steps: List<String>) {
+        val o = try { JSONObject(sp.getString("learned", "{}")) } catch (e: Exception) { JSONObject() }
+        o.put(key(cmd), JSONArray(steps))
+        sp.edit().putString("learned", o.toString()).apply()
+    }
+    fun forgetLearned(cmd: String) {
+        val o = try { JSONObject(sp.getString("learned", "{}")) } catch (e: Exception) { JSONObject() }
+        o.remove(key(cmd)); sp.edit().putString("learned", o.toString()).apply()
+    }
+    fun learnedCount(): Int = try { JSONObject(sp.getString("learned", "{}")).length() } catch (e: Exception) { 0 }
+    fun clearLearned() = sp.edit().putString("learned", "{}").apply()
+
     // ---------- simple offline search ----------
     private val stop = setOf(
         "the", "a", "an", "is", "are", "my", "me", "i", "you", "your", "of", "to", "in", "on", "and", "what", "who",

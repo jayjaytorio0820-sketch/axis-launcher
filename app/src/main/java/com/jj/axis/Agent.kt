@@ -18,6 +18,11 @@ class Agent(private val svc: AxisAccessibilityService) {
             "wallet", "banking", "bank"
         )
         fun isBlockedPkg(pkg: String) = blocked.any { pkg.lowercase().contains(it) }
+        val sendWords = Regex(
+        "\\b(send|ipadala|i-send|post|i-post|share|ibahagi|publish|reply|comment|tweet|upload|submit)\\b",
+        RegexOption.IGNORE_CASE
+        )
+
 
         private val askRx = Regex(
             "\\b(read|basahin|basa|what|what's|whats|who|when|where|how many|how much|tell me|sabihin|ano|anong|ano'ng|sino|kailan|saan|ilan|ilang|magkano|oras|time|date|petsa|describe|ilarawan|explain|ipaliwanag|nakikita|see)\\b",
@@ -29,12 +34,12 @@ class Agent(private val svc: AxisAccessibilityService) {
 
     private val layer get() = svc.overlay.layer
     val history = ArrayList<String>()
+    /** Replayable version of what was done, so a successful command can be learned. */
+    private val learned = ArrayList<String>()
+    private var learnable = true
+    private var usedAi = false
     private var answer: String? = null
 
-    private val sendWords = Regex(
-        "\\b(send|ipadala|i-send|post|i-post|share|ibahagi|publish|reply|comment|tweet|upload|submit)\\b",
-        RegexOption.IGNORE_CASE
-    )
 
     private val system = """
 Ikaw si Axis, isang AI agent na kumokontrol sa Android phone ni ${'$'}USER gamit ang accessibility.
@@ -58,8 +63,12 @@ Mga action:
 - {"action":"done","say":"maikling sagot o ulat sa Taglish"}
 - {"action":"fail","say":"bakit hindi magawa"}
 
+May kasamang SCREENSHOT ng screen. Ang mga pulang kahon na may numero ay ang mga [id] sa listahan. Gamitin ang screenshot para makita ang mga icon na walang label (hal. arrow = Send, magnifier = Search, ⋮ = more).
+Ang #pangalan ay internal na id ng button (hal. #send_button) — malaking tulong ito.
+
 Mga patakaran:
 - Gamitin lang ang mga [id] na nasa listahan ngayon. Kapag magbabago ang screen (bubukas ng app/page), isang aksyon lang.
+- Kung may "⚠ WALANG NAGBAGO" sa nagawa na, HUWAG ulitin ang parehong aksyon; pumili ng ibang paraan.
 - Maikli lang ang "thought" (wala pang 8 salita) para mabilis.
 - Para buksan ang app, gamitin ang open_app (hindi kailangang hanapin ang icon).
 - Para mag-message sa Messenger: buksan ang Messenger, i-click ang search, i-type ang pangalan, piliin ang tamang tao, i-type ang message sa message box, tapos i-click ang Send.
@@ -264,6 +273,19 @@ Mga patakaran:
         layer.planner.visible = true
         layer.clicker.visible = true
 
+        // 0) Already learned this exact command? Replay it quickly (no AI needed)
+        Store.learnedFor(command)?.let { steps ->
+            layer.status = "⚡ Natutunan ko na ito — inuulit…"
+            var ok = true
+            for (st in steps) {
+                if (!svc.replayStep(st)) { ok = false; break }
+                svc.waitForIdle(minMs = 200, quietMs = 280, maxMs = 2500)
+            }
+            if (ok) return "Tapos na."
+            Store.forgetLearned(command)          // the app changed: learn it again below
+            history.add("(hindi gumana ang dating paraan, susubok ng bago)")
+        }
+
         // 1) Instant local handling for simple parts
         val remaining = fastPath(command) ?: return answer ?: "Tapos na."
         val handledLocally = history.isNotEmpty()
@@ -307,7 +329,11 @@ Mga patakaran:
                 if (history.isEmpty()) append("(wala pa)\n") else history.takeLast(10).forEachIndexed { i, h -> append(i + 1).append(". ").append(h).append('\n') }
                 append("ELEMENTO SA SCREEN:\n").append(ScreenReader.describe(els))
             }
-            val reply: JSONObject = try { gemini.askJson(sys, prompt) } finally { scan.cancel() }
+            // see the real screen too (icons without labels), with [id] marks drawn on it
+            val shot = if (prefs.vision) svc.screenshotMarked(els) else null
+            usedAi = true
+            val reply: JSONObject = try { gemini.askJson(sys, prompt, imageJpeg = shot) } finally { scan.cancel() }
+            val sigBefore = ScreenReader.signature(pkg, els)
             layer.highlights = emptyList()
             layer.reader.bubble = null
             layer.planner.bubble = reply.optString("thought").ifBlank { reply.optString("action") }
@@ -320,10 +346,23 @@ Mga patakaran:
                 val action = a.optString("action")
                 val note = act(action, a, els)
                 history.add("$action ${a.optString("app")}${a.optString("query")}${a.optString("text")} id=${a.optInt("id", -1)} -> $note")
-                if (note.startsWith("DONE:")) return note.removePrefix("DONE:")
+                if (note.startsWith("DONE:")) {
+                    // remember how this was done, for next time
+                    if (usedAi && learnable && learned.size >= 2 && !wantsSpokenAnswer(command)) Store.putLearned(command, learned)
+                    return note.removePrefix("DONE:")
+                }
                 if (note.startsWith("STOP:")) return note.removePrefix("STOP:")
                 if (note.startsWith("hindi") || note.startsWith("walang")) break
                 if (i < actions.size - 1) svc.waitForIdle(minMs = 120, quietMs = 220, maxMs = 1200)
+            }
+            // verify: did that actually change anything? If not, tell the Planner to try another way
+            val lastAct = actions.last().optString("action")
+            if (lastAct in listOf("click", "tap", "enter")) {
+                svc.waitForIdle(minMs = 250, quietMs = 280, maxMs = 1500)
+                val after = svc.readScreen()
+                if (ScreenReader.signature(svc.currentPackage(), after) == sigBefore) {
+                    history.add("⚠ WALANG NAGBAGO sa screen pagkatapos ng huling aksyon — subukan ang ibang paraan (ibang [id], tap sa ibang bahagi, scroll, o back)")
+                }
             }
         }
         return "Natapos ang 25 hakbang pero hindi ko pa nabuo ang utos. Subukan mong hatiin ang utos."
@@ -358,6 +397,7 @@ Mga patakaran:
                 layer.status = "Axis: binubuksan ang $name"
                 layer.clicker.bubble = "open $name"
                 val app = svc.openApp(name) ?: return "hindi makita ang app na '$name'"
+                learned.add("@open:${app.pkg}")
                 svc.waitForIdle(minMs = 350, quietMs = 300, maxMs = 2500)
                 return "nabuksan ang ${app.label}"
             }
@@ -366,11 +406,13 @@ Mga patakaran:
                 layer.status = "Axis: YouTube search \"$q\""
                 val url = "https://www.youtube.com/results?search_query=" + URLEncoder.encode(q, "UTF-8")
                 svc.openUrl(url, "com.google.android.youtube")
+                learned.add("@yt:$q")
                 svc.waitForIdle(minMs = 600, quietMs = 350, maxMs = 3000)
                 return "nag-search sa YouTube ng '$q'"
             }
             "open_url" -> {
                 svc.openUrl(r.optString("url"))
+                learnable = false
                 svc.waitForIdle(minMs = 500, quietMs = 350, maxMs = 3000)
                 return "binuksan ang link"
             }
@@ -385,6 +427,7 @@ Mga patakaran:
                 }
                 layer.clicker.ripple = 0.01f
                 val ok = svc.clickElement(e)
+                if (e.text.isNotBlank()) learned.add("@click:${e.text}") else learnable = false
                 layer.focusRect = null
                 return if (ok) "na-click ang '${e.text}'" else "hindi na-click"
             }
@@ -393,6 +436,7 @@ Mga patakaran:
                 val y = r.optDouble("y", -1.0).toFloat()
                 if (x < 0 || y < 0) return "maling coordinates"
                 layer.status = "Axis: tap sa $x,$y"
+                learnable = false
                 moveClickerTo(x, y)
                 layer.clicker.ripple = 0.01f
                 return if (svc.tap(x, y)) "na-tap" else "hindi na-tap"
@@ -406,12 +450,14 @@ Mga patakaran:
                 }
                 layer.status = "Axis: nagta-type…"
                 val ok = svc.typeInto(e, text)
+                learned.add("@type:$text")
                 layer.clicker.bubble = null
                 layer.focusRect = null
                 return if (ok) "na-type: '$text'" else "hindi ma-type (walang text field)"
             }
             "enter" -> {
                 layer.status = "Axis: Enter"
+                learned.add("@enter")
                 return if (svc.pressEnter()) "pinindot ang Enter" else "walang Enter; hanapin ang search/send button"
             }
             "scroll" -> {
@@ -419,13 +465,15 @@ Mga patakaran:
                 layer.status = "Axis: scroll $dir"
                 val swipeDir = when (dir) { "down" -> "up"; "up" -> "down"; "left" -> "right"; else -> "left" }
                 svc.swipe(swipeDir)
+                learned.add("@scroll:$dir")
                 return "nag-scroll $dir"
             }
-            "back" -> { svc.back(); return "back" }
-            "home" -> { svc.home(); return "home" }
+            "back" -> { svc.back(); learned.add("@back"); return "back" }
+            "home" -> { svc.home(); learnable = false; return "home" }
             "close_app" -> {
                 layer.status = "Axis: isinasara ang app"
                 svc.closeCurrentApp()
+                learnable = false
                 return "isinara ang app"
             }
             "wait" -> { svc.waitForIdle(minMs = 500, quietMs = 400, maxMs = 2500); return "naghintay" }

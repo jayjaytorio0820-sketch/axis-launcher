@@ -23,6 +23,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 
 class AxisAccessibilityService : AccessibilityService() {
@@ -169,6 +170,10 @@ class AxisAccessibilityService : AccessibilityService() {
         return when (kind) {
             "@open" -> AppRepo.launch(this, arg)
             "@type" -> typeInto(null, arg)
+            "@enter" -> pressEnter()
+            "@back" -> back()
+            "@scroll" -> swipe(when (arg) { "down" -> "up"; "up" -> "down"; "left" -> "right"; else -> "left" })
+            "@yt" -> openUrl("https://www.youtube.com/results?search_query=" + java.net.URLEncoder.encode(arg, "UTF-8"), "com.google.android.youtube")
             "@click" -> {
                 var target: UiElement? = null
                 for (tries in 0 until 6) {
@@ -178,6 +183,7 @@ class AxisAccessibilityService : AccessibilityService() {
                     delay(350)
                 }
                 val t = target ?: return false
+                if (prefs.confirmSend && Agent.sendWords.containsMatchIn(t.text) && !confirm("I-${t.text}?")) return false
                 val c = overlay.layer.clicker
                 c.visible = true; c.tx = t.bounds.exactCenterX(); c.ty = t.bounds.exactCenterY()
                 overlay.layer.focusRect = t.bounds
@@ -187,6 +193,52 @@ class AxisAccessibilityService : AccessibilityService() {
                 ok
             }
             else -> false
+        }
+    }
+
+    /**
+     * Screenshot of what you see (our own cursors hidden), with each tappable element
+     * marked with its [id] so Gemini can point at exactly the right thing.
+     */
+    suspend fun screenshotMarked(els: List<UiElement>): ByteArray? {
+        if (Build.VERSION.SDK_INT < 30) return null
+        val layer = overlay.layer
+        val wasVisible = layer.visibility
+        layer.visibility = android.view.View.INVISIBLE
+        delay(60)
+        val shot: android.graphics.Bitmap? = suspendCancellableCoroutine { cont ->
+            try {
+                takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                    override fun onSuccess(result: ScreenshotResult) {
+                        val hw = android.graphics.Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
+                        val sw = hw?.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                        result.hardwareBuffer.close()
+                        if (cont.isActive) cont.resume(sw)
+                    }
+                    override fun onFailure(errorCode: Int) { if (cont.isActive) cont.resume(null) }
+                })
+            } catch (e: Exception) { if (cont.isActive) cont.resume(null) }
+        }
+        layer.visibility = wasVisible
+        val full = shot ?: return null
+        return withContext(Dispatchers.Default) {
+            val scale = 720f / full.width
+            val small = android.graphics.Bitmap.createScaledBitmap(full, 720, (full.height * scale).toInt(), true)
+                .copy(android.graphics.Bitmap.Config.ARGB_8888, true)
+            val c = android.graphics.Canvas(small)
+            val box = android.graphics.Paint().apply { style = android.graphics.Paint.Style.STROKE; strokeWidth = 2f; color = 0xFFFF2D55.toInt() }
+            val tagBg = android.graphics.Paint().apply { color = 0xE6FF2D55.toInt() }
+            val tag = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE; textSize = 15f; typeface = android.graphics.Typeface.DEFAULT_BOLD }
+            for (e in els) {
+                if (!(e.clickable || e.editable || e.scrollable)) continue
+                val r = android.graphics.RectF(e.bounds.left * scale, e.bounds.top * scale, e.bounds.right * scale, e.bounds.bottom * scale)
+                c.drawRect(r, box)
+                val label = e.id.toString()
+                val w = tag.measureText(label) + 6
+                c.drawRect(r.left, r.top, r.left + w, r.top + 18, tagBg)
+                c.drawText(label, r.left + 3, r.top + 15, tag)
+            }
+            java.io.ByteArrayOutputStream().use { small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 60, it); it.toByteArray() }
         }
     }
 

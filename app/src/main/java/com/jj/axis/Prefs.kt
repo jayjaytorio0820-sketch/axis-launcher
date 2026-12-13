@@ -47,6 +47,11 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("geminiVoice", true)
         set(v) = sp.edit().putBoolean("geminiVoice", v).apply()
 
+    /** Send a screenshot to Gemini each step so it can see icons. */
+    var vision: Boolean
+        get() = sp.getBoolean("vision", true)
+        set(v) = sp.edit().putBoolean("vision", v).apply()
+
     var showBubble: Boolean
         get() = sp.getBoolean("showBubble", true)
         set(v) = sp.edit().putBoolean("showBubble", v).apply()

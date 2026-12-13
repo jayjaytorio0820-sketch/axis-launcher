@@ -147,6 +147,8 @@ class SettingsActivity : Activity() {
         col.addView(note("I-hold ang ◉ bubble (o ang core sa home) habang nagsasalita, bitawan kapag tapos. Sarado ang mic kapag hindi naka-hold. I-tap ang core para mag-type."))
 
         col.addView(header("4 · AGENT"))
+        col.addView(switch("Vision: ipakita kay Gemini ang screenshot (mas tumpak sa icons, medyo mas mabagal)", prefs.vision) { prefs.vision = it })
+        col.addView(button("Burahin ang mga natutunang utos (${Store.learnedCount()})") { Store.clearLearned(); Toast.makeText(this, "Nabura", Toast.LENGTH_SHORT).show() })
         col.addView(switch("Confirm muna bago mag-send/post (sabihin \"go send it\")", prefs.confirmSend) { prefs.confirmSend = it })
         col.addView(switch("Magsalita kapag pinabasa o tinanong (hal. \"read the message\", \"what time is it\")", prefs.speakReplies) { prefs.speakReplies = it })
         col.addView(switch("Floating mic bubble sa ibang apps", prefs.showBubble) {
