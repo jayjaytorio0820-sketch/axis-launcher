@@ -576,6 +576,21 @@ class AxisAccessibilityService : AccessibilityService() {
         }
     }
 
+    private var torchOn = false
+
+    /** Flashlight on/off (no camera permission needed for the torch). */
+    fun setTorch(on: Boolean?): Boolean {
+        return try {
+            val cm = getSystemService(android.hardware.camera2.CameraManager::class.java) ?: return false
+            val id = cm.cameraIdList.firstOrNull { cid ->
+                cm.getCameraCharacteristics(cid).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            } ?: return false
+            torchOn = on ?: !torchOn
+            cm.setTorchMode(id, torchOn)
+            true
+        } catch (e: Exception) { false }
+    }
+
     fun toast(msg: String) {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
     }

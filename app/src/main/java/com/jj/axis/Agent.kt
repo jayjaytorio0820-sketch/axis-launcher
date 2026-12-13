@@ -82,6 +82,14 @@ Mga patakaran:
         val rest = parts.drop(1).joinToString(" at ")
         val lower = first.lowercase()
 
+        // ---- flashlight (instant, offline) ----
+        if (Regex("(?i)(flash ?light|flashlight|torch|ilaw ng phone|ilaw ng cellphone)").containsMatchIn(first)) {
+            val off = Regex("(?i)\\b(off|patayin|i-?off|isara|turn off|patay)\\b").containsMatchIn(first)
+            val on = Regex("(?i)\\b(on|buksan|i-?on|turn on|sindihan|bukas)\\b").containsMatchIn(first)
+            val want: Boolean? = when { off -> false; on -> true; else -> null }
+            if (svc.setTorch(want)) { history.add("torch"); answer = if (want == false) "Flashlight off." else "Flashlight on."; return rest.ifBlank { null } }
+        }
+
         // ---- instant answers (no internet needed) ----
         if (Regex("(?i)(what time|anong oras|ano ang oras|time na|oras na|what's the time|whats the time)").containsMatchIn(first)) {
             val t = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US).format(java.util.Date())
