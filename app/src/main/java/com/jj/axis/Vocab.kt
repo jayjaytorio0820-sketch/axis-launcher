@@ -55,9 +55,18 @@ object Vocab {
         return s
     }
 
+    /** Built-in fixes for words the offline voice often mishears at the START of a command. */
+    private val starts = listOf(
+        Regex("(?i)^(clock|klik|klick|clique|kick)\\s") to "click ",
+        Regex("(?i)^(stop on|top on)\\s") to "tap on ",
+        Regex("(?i)^(scrawl|scroll own|school down)\\b") to "scroll"
+    )
+
     /** Apply your corrections, then snap near-misses to real app names ("massenger" -> "Messenger"). */
     fun fix(text: String): String {
-        var t = " $text "
+        var start = text.trim()
+        for ((rx, rep) in starts) start = start.replaceFirst(rx, rep)
+        var t = " $start "
         for ((wrong, right) in corrections()) {
             t = t.replace(Regex("(?i)(?<=\\W)" + Regex.escape(wrong) + "(?=\\W)"), right)
         }

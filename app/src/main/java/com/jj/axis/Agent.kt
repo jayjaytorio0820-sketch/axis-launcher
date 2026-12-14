@@ -215,7 +215,7 @@ Mga patakaran:
     private val typeRx = Regex("^(?:type|write|enter text|input|i-?type(?: mo)?|isulat mo)(?: this| in| ang)?\\s*[:,-]?\\s+(.+?)(?:[,.]?\\s+(?:and|then|at|tapos)\\s+(send(?: it)?|press send|press enter|enter|search|submit|post(?: it)?|i-?send))?$", RegexOption.IGNORE_CASE)
     private val sendRx = Regex("^(?:send(?: it| the message| na)?|press send|tap send|click send|i-?send(?: mo)?(?: na)?|ipadala(?: mo)?(?: na)?)$", RegexOption.IGNORE_CASE)
     private val enterRx = Regex("^(?:press enter|enter|hit enter|press search|submit|i-?enter)$", RegexOption.IGNORE_CASE)
-    private val clickRx = Regex("^(?:click|tap|press|select|choose|pindutin(?: mo)?|i-?click(?: mo)?|i-?tap(?: mo)?)(?: on| the| ang| yung)*\\s+(.+?)(?:\\s+button)?$", RegexOption.IGNORE_CASE)
+    private val clickRx = Regex("^(?:click on|tap on|press on|click|clock|klick|tap|press|select|choose|open the video|play|pindutin(?: mo)?|i-?click(?: mo)?|i-?tap(?: mo)?)(?: on| the| ang| yung)*\\s+(.+?)(?:\\s+button)?$", RegexOption.IGNORE_CASE)
     private val scrollRx = Regex("^(?:scroll|swipe|mag-?scroll)\\s+(up|down|left|right|pataas|pababa)$|^(?:page|go) (down|up)$", RegexOption.IGNORE_CASE)
     private val clearTextRx = Regex("^(?:clear|delete|erase|burahin)(?: the| all| ang| lahat ng)* (?:text|typed text|message|tinype)$", RegexOption.IGNORE_CASE)
     private val sendLabelRx = Regex("(?i)^(send|ipadala|post|reply|submit|share)$|send_button|send|composer_send")
@@ -257,6 +257,13 @@ Mga patakaran:
                 if (svc.pressEnter()) t("Na-type at pinindot ang Enter.", "Typed and pressed Enter.") else doSend()
             } else doSend()
         }
+        if (Regex("(?i)^(?:search|click search|clock search|tap search|open search|hanap|search bar)$").matches(lowerC)) {
+            val els = svc.readScreen()
+            val e = els.firstOrNull { it.editable && (it.text.contains("search", true) || it.rid.contains("search", true)) }
+                ?: els.firstOrNull { it.text.equals("search", true) || it.text.contains("search", true) || it.rid.contains("search", true) }
+                ?: return t("Walang Search sa screen na ito.", "There's no Search on this screen.")
+            return if (clickWithCursor(e)) t("Binuksan ang Search. Sabihin: \"Type …\"", "Search opened. Now say: \"Type …\"") else t("Hindi ma-pindot ang Search.", "Couldn't tap Search.")
+        }
         if (sendRx.matches(lowerC)) return doSend()
         if (enterRx.matches(lowerC)) return if (svc.pressEnter()) t("Pinindot ang Enter.", "Pressed Enter.") else t("Walang Enter dito.", "No Enter key here.")
         if (clearTextRx.matches(lowerC)) {
@@ -276,11 +283,25 @@ Mga patakaran:
             val target = m.groupValues[1].trim().trimEnd('.', '!')
             if (target.isBlank() || target.split(" ").size > 6) return null
             val els = svc.readScreen()
-            val e = els.firstOrNull { it.text.equals(target, true) }
-                ?: els.firstOrNull { it.clickable && it.text.startsWith(target, true) }
-                ?: els.firstOrNull { it.text.contains(target, true) }
+            // ignore punctuation/dashes so "Bruno Mars Versace on the floor" finds "Bruno Mars - Versace On The Floor [Official Video]"
+            fun clean(x: String) = x.lowercase().replace(Regex("[^\\p{L}\\p{N} ]"), " ").replace(Regex("\\s+"), " ").trim()
+            val tc = clean(target)
+            val tWords = tc.split(" ").filter { it.length >= 2 }
+            val byWords = if (tWords.isEmpty()) null else els.filter { it.text.isNotBlank() }
+                .map { el -> el to tWords.count { w -> clean(el.text).split(" ").any { it == w || (w.length >= 4 && it.startsWith(w)) } } }
+                .filter { it.second * 10 >= tWords.size * 7 }                  // at least 70% of the words
+                .maxWithOrNull(compareBy<Pair<UiElement, Int>>({ it.second }, { if (it.first.clickable) 1 else 0 }, { -it.first.text.length }))?.first
+            val e = els.firstOrNull { clean(it.text) == tc }
+                ?: els.firstOrNull { it.clickable && clean(it.text).startsWith(tc) }
+                ?: els.firstOrNull { clean(it.text).contains(tc) }
+                ?: byWords
                 ?: els.firstOrNull { it.rid.replace('_', ' ').contains(target, true) }
-                ?: return null                 // not found by name -> let the AI (if online) figure it out
+            if (e == null) {
+                // not on screen by name: let Gemini try if it can, otherwise say so clearly
+                if (svc.isOnline() && !Gemini.quotaOut()) return null
+                return t("Hindi ko makita ang \"$target\" sa screen. Subukan ang ibang salita na nakasulat mismo sa screen, o mag-scroll muna.",
+                         "I can't find \"$target\" on this screen. Try words exactly as written on screen, or scroll first.")
+            }
             if (svc.prefs.confirmSend && sendWords.containsMatchIn(e.text) && !svc.confirm(t("I-${e.text}?", "${e.text}?"))) return t("Hindi ko itinuloy.", "Okay, cancelled.")
             return if (clickWithCursor(e)) t("Pinindot: ${e.text.ifBlank { target }}", "Tapped: ${e.text.ifBlank { target }}") else t("Hindi ma-pindot.", "Couldn't tap it.")
         }
