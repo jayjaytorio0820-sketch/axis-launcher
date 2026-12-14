@@ -305,6 +305,7 @@ class AxisAccessibilityService : AccessibilityService() {
         if (isRunning) stopAgent("Itinigil ang naunang utos.")
         tts?.stop()
         overlay.dismissAnswer()
+        if (purpose == Purpose.WAKE) stopRecognizer()
         ptt = true
         pttReleased = false
         pauseMedia()
@@ -349,7 +350,7 @@ class AxisAccessibilityService : AccessibilityService() {
             val wav = r.stop()
             overlay.setBubbleListening(false, false)
             overlay.layer.level = 0f
-            if (wav == null || r.peak < 300) { finishIdle("Wala akong narinig. I-hold habang nagsasalita."); return }
+            if (wav == null || r.peak < 300) { finishIdle("Wala akong narinig. I-hold habang nagsasalita."); resumeWake(); return }
             overlay.layer.status = "🧠 Iniintindi ang sinabi mo… (tap ◉ para itigil)"
             overlay.setBubbleListening(false, true)
             agentJob?.cancel()
@@ -373,6 +374,7 @@ class AxisAccessibilityService : AccessibilityService() {
                     val msg = if (err.isNotBlank()) "Hindi ko naintindihan: $err" else "Hindi ko naintindihan. Subukan ulit, mas malapit sa mic."
                     Store.addLog("(boses)", msg, listOf("pag-intindi ng boses: ${lastTranscribeMs / 100 / 10.0}s", "[${Gemini.lastInfo}]"))
                     finishIdle(msg)
+                    resumeWake()
                 } else {
                     val cmd = try { Vocab.fix(text) } catch (e: Throwable) { text }
                     agentJob = null
@@ -641,7 +643,7 @@ class AxisAccessibilityService : AccessibilityService() {
         overlay.setBubbleWake(false)
         val rest = text.substring(m.range.last + 1).trim()
         if (rest.split(" ").size >= 2) {
-            runCommand(rest)               // "Hey Axis, buksan ang YouTube"
+            runCommand(Vocab.fix(rest))    // "Hey Axis, open YouTube"
         } else {
             vibrate()
             startListening()               // "Hey Axis" … then say the command

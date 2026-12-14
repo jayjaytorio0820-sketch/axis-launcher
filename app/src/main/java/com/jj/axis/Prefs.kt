@@ -34,8 +34,10 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("speakReplies", true)
         set(v) = sp.edit().putBoolean("speakReplies", v).apply()
 
-    /** "Hey Axis" was removed: push-to-talk only. */
-    val wakeWord: Boolean get() = false
+    /** "Hey Axis" hands-free wake word (optional; push-to-talk always works too). */
+    var wakeWord: Boolean
+        get() = sp.getBoolean("wakeWord", false)
+        set(v) = sp.edit().putBoolean("wakeWord", v).apply()
 
     /** Your fixes for words the voice often gets wrong: one per line, "mali = tama". */
     var corrections: String

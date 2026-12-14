@@ -176,7 +176,12 @@ class SettingsActivity : Activity() {
         })
 
         col.addView(header("PAANO MAG-UTOS"))
-        col.addView(note("I-hold ang ◉ bubble (o ang core sa home) habang nagsasalita, bitawan kapag tapos. Sarado ang mic kapag hindi naka-hold. I-tap ang core para mag-type."))
+        col.addView(note("I-hold ang ◉ bubble (o ang core sa home) habang nagsasalita, bitawan kapag tapos. I-tap ang core para mag-type."))
+        col.addView(switch("\"Hey Axis\" — hands-free (habang naka-on ang screen)", prefs.wakeWord) {
+            prefs.wakeWord = it
+            AxisAccessibilityService.instance?.refreshWake()
+        })
+        col.addView(note("Sabihin: \"Hey Axis, open YouTube\" o \"Hey Axis\" → hintayin ang vibrate → sabihin ang utos. Gumagana offline (kailangan ang English offline voice), may internet, at may API. Gumagamit ito ng mic at kaunting battery; tumitigil kapag naka-lock ang screen."))
 
         col.addView(header("4 · AGENT"))
         col.addView(switch("Vision: ipakita kay Gemini ang screenshot (mas tumpak sa icons, medyo mas mabagal)", prefs.vision) { prefs.vision = it })

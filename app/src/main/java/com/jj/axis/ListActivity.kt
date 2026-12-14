@@ -17,6 +17,7 @@ import java.util.Locale
 
 /** One screen for Notes, Memory, Routines and the Activity log. */
 val OFFLINE_HELP = listOf(
+    "Wake word (if on in Settings)" to listOf("Hey Axis, open YouTube", "Hey Axis  → wait for the vibration → say your command"),
     "Apps" to listOf("Open YouTube", "Go to my Messenger", "Close this app", "Go back", "Go home"),
     "Alarm & timer" to listOf("Set an alarm for 5:15 AM", "Wake me up at 6:30 PM", "Set a timer for 10 minutes"),
     "Typing & tapping (any app)" to listOf("Type hello, I'm on my way", "Type I'm on my way and send", "Send it", "Press enter", "Click Search", "Tap Like", "Scroll down", "Scroll up", "Clear the text"),

@@ -88,7 +88,7 @@ class MainActivity : Activity(), GraphView.Listener {
                 setColor(0x661A2540)
                 setStroke((1 * d).toInt(), 0x445AB0FF)
             }
-            text = "I-hold ang core habang nagsasalita · bitawan pag tapos · Tap para mag-type"
+            text = if (Prefs(this@MainActivity).wakeWord) "Sabihin \"Hey Axis\" · o i-hold ang core habang nagsasalita" else "I-hold ang core habang nagsasalita · bitawan pag tapos · Tap para mag-type"
         }
         bottom.addView(setup)
         bottom.addView(View(this), LinearLayout.LayoutParams(1, (10 * d).toInt()))
